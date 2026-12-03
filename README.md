@@ -2,6 +2,24 @@
 
 Single source of truth for running multiple AI coding harnesses (`pi.dev`, Antigravity `agy`, and `~/.agents/`) side by side with shared guardrails and role-partitioned skills.
 
+## How It Works
+
+If you use more than one AI coding CLI, each tool normally keeps its own skills, rules, and checks.
+That drifts fast.
+
+This setup keeps everything in one place and gives each tool only what it needs:
+
+1. **One home for skills and rules (`~/.pi`).**
+   Your own skills, coding rules, and code checker (`__check.sh`) live here.
+2. **One folder for third-party skills (`~/.agents/skills/`).**
+   Skills you install from other people stay here and link into `~/.pi` automatically, so they never clutter your git history.
+3. **One list of who gets what (`skill-profiles.json`).**
+   Each skill is tagged as `orchestrator` (planning, reviews, research), `worker` (editing, builds, local tools), or `both`.
+4. **One sync command (`sync-agy-skills.sh`).**
+   It reads that list and writes `~/.gemini/config/skills.json` so Antigravity (`agy`) only loads `orchestrator` and `both` skills.
+5. **One checker for every edit (`__check.sh`).**
+   Both `pi` and `agy` run the same check script after editing files, so both follow the exact same rules.
+
 ## Design Goals
 
 - Keep `~/.pi` as the canonical source of truth for rules, schemas, mechanical gates, and first-party skills.
