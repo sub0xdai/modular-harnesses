@@ -1,0 +1,32 @@
+{
+  "entries": [
+    {
+      "path": "$HOME/.pi/agent/skills",
+      "include_only": [
+        "adr",
+        "audit",
+        "benchmark-checklist",
+        "blast-radius",
+        "diff-review",
+        "handoff",
+        "mode",
+        "prolong",
+        "reframe",
+        "security-audit",
+        "sesh",
+        "typescript-best-practices",
+        "verify-ui",
+        "vox",
+        "why"
+      ]
+    },
+    {
+      "path": "$HOME/.pi/agent/git/github.com/DietrichGebert/ponytail/skills",
+      "include_only": [
+        "ponytail",
+        "ponytail-audit",
+        "ponytail-review"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "sources": {
+    "pi": "$HOME/.pi/agent/skills",
+    "ponytail": "$HOME/.pi/agent/git/github.com/DietrichGebert/ponytail/skills"
+  },
+  "skills": {
+    "adr": { "source": "pi", "role": "orchestrator" },
+    "audit": { "source": "pi", "role": "orchestrator" },
+    "benchmark-checklist": { "source": "pi", "role": "both" },
+    "blast-radius": { "source": "pi", "role": "orchestrator" },
+    "correct": { "source": "pi", "role": "worker" },
+    "diff-review": { "source": "pi", "role": "orchestrator" },
+    "handoff": { "source": "pi", "role": "both" },
+    "mode": { "source": "pi", "role": "both" },
+    "prolong": { "source": "pi", "role": "both" },
+    "reframe": { "source": "pi", "role": "orchestrator" },
+    "security-audit": { "source": "pi", "role": "orchestrator" },
+    "sesh": { "source": "pi", "role": "both" },
+    "typescript-best-practices": { "source": "pi", "role": "both" },
+    "verify-ui": { "source": "pi", "role": "both" },
+    "vox": { "source": "pi", "role": "both" },
+    "why": { "source": "pi", "role": "orchestrator" },
+    "ponytail": { "source": "ponytail", "role": "both" },
+    "ponytail-audit": { "source": "ponytail", "role": "orchestrator" },
+    "ponytail-review": { "source": "ponytail", "role": "orchestrator" }
+  }
+}
