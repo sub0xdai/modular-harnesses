@@ -15,17 +15,20 @@ This setup keeps everything in one place and gives each tool only what it needs:
    Skills you install from other people stay here and link into `~/.pi` automatically, so they never clutter your git history.
 3. **One list of who gets what (`skill-profiles.json`).**
    Each skill is tagged as `orchestrator` (planning, reviews, research), `worker` (editing, builds, local tools), or `both`.
-4. **One sync command (`sync-agy-skills.sh`).**
-   It reads that list and writes `~/.gemini/config/skills.json` so Antigravity (`agy`) only loads `orchestrator` and `both` skills.
-5. **One checker for every edit (`__check.sh`).**
-   Both `pi` and `agy` run the same check script after editing files, so both follow the exact same rules.
+4. **One sync command (`sync-agy-skills.sh`) with walk-test drift checking (`walk-test`).**
+   It reads that list, writes `~/.gemini/config/skills.json` so Antigravity (`agy`) only loads `orchestrator` and `both` skills, and runs `walk-test` to flag stale paths or unindexed authored config while ignoring runtime state directories.
+5. **One checker (`__check.sh`) and one guard rule primitive (`primitives/state-guard.json`).**
+   Both `pi` (`state-guard.ts`) and `agy` (`bin/state-guard`) load the exact same classification regexes from `primitives/state-guard.json`, track indirect shell writes via git fingerprints, and run `__check.sh` after every mutation.
+6. **Lean, deduplicated always-on prompts.**
+   Universal rules live once in `~/AGENTS.md`, while `APPEND_SYSTEM.md` and `n0x-harness/rules/AGENTS.md` stay compact and point to on-demand skills and `primitives/` instead of repeating conditional walkthroughs.
 
 ## Design Goals
 
-- Keep `~/.pi` as the canonical source of truth for rules, schemas, mechanical gates, and first-party skills.
+- Keep `~/.pi` as the canonical source of truth for rules, schemas, guard regexes (`primitives/state-guard.json`), mechanical gates, and first-party skills.
 - Keep `~/.agents/skills/` as the third-party skill pool managed via `.skill-lock.json`, symlinked into `~/.pi/agent/skills/` without dirtying git history.
 - Partition skills by role in `skill-profiles.json` so each harness loads only the workflows matching its job (`orchestrator`, `worker`, or `both`).
-- Enforce identical mechanical code quality checks (`__check.sh`) across every harness regardless of which CLI executes the edit.
+- Enforce identical mechanical code quality checks (`__check.sh`) and shell-write detection across every harness regardless of which CLI executes the edit.
+- Detect workspace and DOX map drift automatically via `walk-test` on every sync, explicitly ignoring runtime state (`sessions/`, `pi-fff/`, `web-search-cache/`, `models-store.json`).
 
 ## Architecture
 
@@ -40,6 +43,7 @@ flowchart TB
         SYNC["~/.pi/agent/scripts/sync-agy-skills.sh"]
         GATE["~/.pi/agent/scripts/__check.sh"]
         SCHEMA["~/.pi/agent/primitives/coding-standard.schema.json"]
+        SG_RULES["~/.pi/agent/primitives/state-guard.json"]
     end
 
     subgraph POOL["~/.agents/ (Third-Party Skill Pool)"]
@@ -49,7 +53,7 @@ flowchart TB
 
     subgraph AGY["~/.gemini/config/ (Antigravity Adapter)"]
         AGY_SKILLS["~/.gemini/config/skills.json"]
-        AGY_PLUGIN["plugins/n0x-harness/"]
+        AGY_PLUGIN["plugins/n0x-harness/ (state-guard + walk-test)"]
     end
 
     LOCK --> AG_SKILLS
@@ -58,8 +62,10 @@ flowchart TB
     PONY --> SYNC
     MANIFEST --> SYNC
     SYNC -->|"absolute $HOME paths (zero ~/)"| AGY_SKILLS
+    SYNC -. "drift audit" .-> AGY_PLUGIN
     SCHEMA --> GATE
     GATE --> AGY_PLUGIN
+    SG_RULES --> AGY_PLUGIN
 ```
 
 ### 2. Execution and Gate Flow
@@ -76,12 +82,15 @@ flowchart TB
         AGY_GUARD["plugins/n0x-harness/bin/state-guard (Go)"]
     end
 
+    SG_JSON["~/.pi/agent/primitives/state-guard.json"]
     CHECK["~/.pi/agent/scripts/__check.sh"]
     RULES["TB-02, TB-09, TB-10, TB-17, TB-23, MD-01, JSON-01"]
     STOP["Settle / Stop Hook (unverified mutation check)"]
 
-    PI_LOOP -->|"read / edit / write / bash"| PI_GUARD
-    AGY_LOOP -->|"PreToolUse / PostToolUse"| AGY_GUARD
+    SG_JSON -->|"shared regexes + caps"| PI_GUARD
+    SG_JSON -->|"shared regexes + caps"| AGY_GUARD
+    PI_LOOP -->|"read / edit / write / bash + git fingerprint"| PI_GUARD
+    AGY_LOOP -->|"PreToolUse / PostToolUse + git fingerprint"| AGY_GUARD
     PI_GUARD -->|"exec"| CHECK
     AGY_GUARD -->|"exec"| CHECK
     CHECK --> RULES
@@ -137,6 +146,7 @@ flowchart LR
 | `scripts/sync-agy-skills.sh` | Generates `~/.gemini/config/skills.json` from `skill-profiles.json`. |
 | `templates/skill-profiles.json` | Sanitized role manifest template using `$HOME` placeholders. |
 | `templates/skills.json` | Sanitized Antigravity skills config template using `$HOME` placeholders. |
+| `templates/state-guard.json` | Canonical shared `state-guard` regex and shell-cap primitive template. |
 
 ## Quickstart
 

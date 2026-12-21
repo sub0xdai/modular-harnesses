@@ -79,3 +79,33 @@ diff -u \
 ```
 
 An empty diff means disk and manifest match 100%.
+
+## Automated Walk-Test Drift Check (`walk-test`)
+
+`sync-agy-skills.sh` automatically invokes `~/.gemini/config/plugins/n0x-harness/bin/walk-test` after syncing `skills.json`.
+`walk-test` audits authored configuration and routing maps while explicitly ignoring runtime state directories (`sessions/`, `pi-fff/`, `web-search-cache/`, `models-store.json`, `install/`, `npm/`, `git/`, `bin/`, `auth.json`, `pi-web-access/`):
+
+- `~/1-projects/AGENTS.md` (missing listed projects, broken entry docs, and unlisted directories)
+- `~/.pi/agent/AGENTS.md` child DOX links
+- `~/.pi/agent/primitives/AGENTS.md` (missing/unindexed primitives and JSON validity)
+- `~/.pi/agent/extensions/AGENTS.md` (missing/unindexed local extensions)
+- `~/.pi/agent/skill-profiles.json` (every declared skill has a `SKILL.md` in its source root)
+
+Pass `--strict` to exit non-zero on any drift finding (for example in CI or pre-push checks):
+
+```bash
+"$HOME/.gemini/config/plugins/n0x-harness/bin/walk-test" --strict
+```
+
+## Updating Shared Guard Rules (`primitives/state-guard.json`)
+
+Both `pi.dev` (`~/.pi/agent/extensions/state-guard.ts`) and Antigravity (`n0x-harness/bin/state-guard`) load command classification regexes, runtime/gated suffixes, temp prefixes, and `maxShellGated` from `~/.pi/agent/primitives/state-guard.json` at runtime.
+
+1. Edit `~/.pi/agent/primitives/state-guard.json` (keep patterns RE2-compatible so both Go and JavaScript compile them identically).
+2. Mirror the update to `templates/state-guard.json` in `modular-harnesses`.
+3. Verify both harnesses without recompiling:
+
+```bash
+jq . "$HOME/.pi/agent/primitives/state-guard.json" >/dev/null
+node "$HOME/.pi/agent/extensions/state-guard.check.mjs"
+```

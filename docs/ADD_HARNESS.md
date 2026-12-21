@@ -9,12 +9,13 @@ Every harness MUST satisfy four requirements:
 
 1. **Adapter Config (No Copied Rules)**
    - Point the harness's global rules file at `~/.pi/agent/primitives/coding-standard.schema.json` instead of duplicating rule lists.
-   - Mirror only the short, always-on behavioral posture (git rules, server binding, constructive data modeling, and verification rules).
+   - Do not duplicate universal rules already owned by `~/AGENTS.md` (em-dash, git commit trailers, server binding). Keep the always-on prompt compact and push conditional walkthroughs into on-demand skills or `primitives/`.
    - Keep the adapter self-contained in the harness's own config directory (for example `~/.gemini/config/plugins/n0x-harness/`).
 
-2. **Mechanical Gate Hook (`__check.sh`)**
+2. **Mechanical Gate Hook (`__check.sh` + `primitives/state-guard.json`)**
+   - Load command classification regexes, runtime/gated suffixes, and caps from `~/.pi/agent/primitives/state-guard.json` instead of hardcoding duplicate regexes.
    - Wire the harness's file-mutation lifecycle hook (`PostToolUse`, post-edit hook, or plugin event) to execute `~/.pi/agent/scripts/__check.sh <file>`.
-   - Enforce read-before-write on existing files via a pre-edit hook where the harness supports it.
+   - Enforce read-before-write on existing files via a pre-edit hook and catch indirect shell writes via pre/post git fingerprints where the harness supports it.
    - Block or demand continuation on stop/settle when any edited file still has gate violations or lacks runtime proof for runtime-surface changes.
    - Never fork `__check.sh`; all harnesses must shell out to the exact same script.
 

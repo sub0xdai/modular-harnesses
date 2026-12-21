@@ -103,6 +103,11 @@ main() {
     printf 'sync-agy-skills: post-write check found unresolved path\n' >&2
     exit 1
   fi
+
+  local walk_bin="${HOME_DIR}/.gemini/config/plugins/n0x-harness/bin/walk-test"
+  if [[ -x "$walk_bin" ]]; then
+    "$walk_bin"
+  fi
 }
 
 main "$@"
