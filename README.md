@@ -35,90 +35,149 @@ This setup keeps everything in one place and gives each tool only what it needs:
 ### 1. System Topology
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#ffffff", "primaryColor": "#f8fafc", "primaryTextColor": "#0f172a", "primaryBorderColor": "#cbd5e1", "lineColor": "#64748b", "textColor": "#0f172a", "edgeLabelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#cbd5e1", "fontFamily": "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, Inter, sans-serif", "fontSize": "13px"}, "flowchart": {"curve": "basis", "nodeSpacing": 36, "rankSpacing": 52, "padding": 18, "htmlLabels": true}}}%%
 flowchart TB
-    subgraph CANON["~/.pi (Canonical Source of Truth)"]
-        PI_SKILLS["~/.pi/agent/skills/"]
-        PONY["~/.pi/agent/git/.../ponytail/skills/"]
-        MANIFEST["~/.pi/agent/skill-profiles.json"]
-        SYNC["~/.pi/agent/scripts/sync-agy-skills.sh"]
-        GATE["~/.pi/agent/scripts/__check.sh"]
-        SCHEMA["~/.pi/agent/primitives/coding-standard.schema.json"]
-        SG_RULES["~/.pi/agent/primitives/state-guard.json"]
+    subgraph POOL["Third-Party Pool · ~/.agents/"]
+        direction TB
+        LOCK("<b>Skill Lockfile</b><br/><small>.skill-lock.json</small>")
+        AG_SKILLS("<b>Installed Skills</b><br/><small>skills/*</small>")
+        LOCK --> AG_SKILLS
     end
 
-    subgraph POOL["~/.agents/ (Third-Party Skill Pool)"]
-        LOCK["~/.agents/.skill-lock.json"]
-        AG_SKILLS["~/.agents/skills/*"]
+    subgraph CANON["Canonical Source of Truth · ~/.pi/agent/"]
+        direction TB
+        subgraph CANON_SKILLS["Skill Registry & Sync"]
+            direction TB
+            PI_SKILLS("<b>First-Party Skills</b><br/><small>skills/</small>")
+            PONY("<b>Package Skills</b><br/><small>ponytail/skills/</small>")
+            MANIFEST("<b>Role Manifest</b><br/><small>skill-profiles.json</small>")
+            SYNC("<b>Sync Runner</b><br/><small>scripts/sync-agy-skills.sh</small>")
+            PI_SKILLS --> SYNC
+            PONY --> SYNC
+            MANIFEST --> SYNC
+        end
+
+        subgraph CANON_GATES["Standards & Mechanical Gate"]
+            direction TB
+            SG_RULES("<b>Guard Rules</b><br/><small>primitives/state-guard.json</small>")
+            SCHEMA("<b>Coding Standard</b><br/><small>primitives/coding-standard.schema.json</small>")
+            GATE("<b>Quality Checker</b><br/><small>scripts/__check.sh</small>")
+            SCHEMA --> GATE
+        end
     end
 
-    subgraph AGY["~/.gemini/config/ (Antigravity Adapter)"]
-        AGY_SKILLS["~/.gemini/config/skills.json"]
-        AGY_PLUGIN["plugins/n0x-harness/ (state-guard + walk-test)"]
+    subgraph AGY["Antigravity Adapter"]
+        direction LR
+        AGY_SKILLS("<b>Generated Skill Config</b><br/><small>~/.gemini/config/skills.json</small>")
+        AGY_PLUGIN("<b>n0x-harness Plugin</b><br/><small>plugins/n0x-harness/<br/>state-guard + walk-test</small>")
     end
 
-    LOCK --> AG_SKILLS
-    AG_SKILLS -. "symlinks (gitignored in ~/.pi)" .-> PI_SKILLS
-    PI_SKILLS --> SYNC
-    PONY --> SYNC
-    MANIFEST --> SYNC
-    SYNC -->|"absolute $HOME paths (zero ~/)"| AGY_SKILLS
-    SYNC -. "drift audit" .-> AGY_PLUGIN
-    SCHEMA --> GATE
-    GATE --> AGY_PLUGIN
-    SG_RULES --> AGY_PLUGIN
+    AG_SKILLS -.->|"symlinks (gitignored)"| PI_SKILLS
+    SYNC -->|"absolute $HOME paths"| AGY_SKILLS
+    SYNC -.->|"walk-test drift audit"| AGY_PLUGIN
+    SG_RULES -.->|"shared regexes"| AGY_PLUGIN
+    GATE -->|"exec"| AGY_PLUGIN
+
+    classDef store fill:#ffffff,stroke:#cbd5e1,stroke-width:1.25px,color:#0f172a
+    classDef config fill:#eff6ff,stroke:#60a5fa,stroke-width:1.25px,color:#1e3a8a
+    classDef runner fill:#f0fdfa,stroke:#2dd4bf,stroke-width:1.25px,color:#115e59
+    classDef gate fill:#fffbeb,stroke:#f59e0b,stroke-width:1.25px,color:#78350f
+    classDef adapter fill:#eff6ff,stroke:#3b82f6,stroke-width:1.5px,color:#1e3a8a
+
+    class LOCK,AG_SKILLS,PI_SKILLS,PONY store
+    class MANIFEST,SCHEMA,SG_RULES config
+    class SYNC runner
+    class GATE gate
+    class AGY_SKILLS,AGY_PLUGIN adapter
+
+    style POOL fill:#f8fafc,stroke:#cbd5e1,stroke-width:1.25px,stroke-dasharray:4 3,color:#334155
+    style CANON fill:#f8fafc,stroke:#94a3b8,stroke-width:1.5px,color:#0f172a
+    style CANON_SKILLS fill:#ffffff,stroke:#e2e8f0,stroke-width:1px,color:#475569
+    style CANON_GATES fill:#ffffff,stroke:#e2e8f0,stroke-width:1px,color:#475569
+    style AGY fill:#f8fafc,stroke:#93c5fd,stroke-width:1.25px,color:#1e3a8a
 ```
 
 ### 2. Execution and Gate Flow
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#ffffff", "primaryColor": "#f8fafc", "primaryTextColor": "#0f172a", "primaryBorderColor": "#cbd5e1", "lineColor": "#64748b", "textColor": "#0f172a", "edgeLabelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#cbd5e1", "fontFamily": "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, Inter, sans-serif", "fontSize": "13px"}, "flowchart": {"curve": "basis", "nodeSpacing": 40, "rankSpacing": 48, "padding": 18, "htmlLabels": true}}}%%
 flowchart TB
-    subgraph WORKER["pi.dev (Worker)"]
-        PI_LOOP["pi agent loop"]
-        PI_GUARD["extensions/state-guard.ts"]
+    SG_JSON("<b>Shared Guard Spec</b><br/><small>~/.pi/agent/primitives/state-guard.json<br/>shared regexes & shell caps</small>")
+
+    subgraph WORKER["pi.dev · Worker"]
+        direction TB
+        PI_LOOP(["<b>pi Agent Loop</b><br/><small>read · edit · write · bash</small>"])
+        PI_GUARD("<b>State Guard</b><br/><small>extensions/state-guard.ts</small>")
+        PI_LOOP -->|"tool calls + git fingerprint"| PI_GUARD
     end
 
-    subgraph ORCH["Antigravity agy (Orchestrator)"]
-        AGY_LOOP["agy agent loop"]
-        AGY_GUARD["plugins/n0x-harness/bin/state-guard (Go)"]
+    subgraph ORCH["Antigravity agy · Orchestrator"]
+        direction TB
+        AGY_LOOP(["<b>agy Agent Loop</b><br/><small>PreToolUse · PostToolUse</small>"])
+        AGY_GUARD("<b>State Guard</b><br/><small>n0x-harness/bin/state-guard (Go)</small>")
+        AGY_LOOP -->|"hook events + git fingerprint"| AGY_GUARD
     end
 
-    SG_JSON["~/.pi/agent/primitives/state-guard.json"]
-    CHECK["~/.pi/agent/scripts/__check.sh"]
-    RULES["TB-02, TB-09, TB-10, TB-17, TB-23, MD-01, JSON-01"]
-    STOP["Settle / Stop Hook (unverified mutation check)"]
+    subgraph GATE_PIPE["Shared Mechanical Gate"]
+        direction TB
+        CHECK("<b>Quality Checker</b><br/><small>~/.pi/agent/scripts/__check.sh</small>")
+        RULES("<b>Static Rule Checks</b><br/><small>TB-02 · TB-09 · TB-10 · TB-17 · TB-23<br/>MD-01 · JSON-01</small>")
+        CHECK --> RULES
+    end
 
-    SG_JSON -->|"shared regexes + caps"| PI_GUARD
-    SG_JSON -->|"shared regexes + caps"| AGY_GUARD
-    PI_LOOP -->|"read / edit / write / bash + git fingerprint"| PI_GUARD
-    AGY_LOOP -->|"PreToolUse / PostToolUse + git fingerprint"| AGY_GUARD
-    PI_GUARD -->|"exec"| CHECK
-    AGY_GUARD -->|"exec"| CHECK
-    CHECK --> RULES
-    RULES -->|"violations -> block & re-edit"| STOP
-    PI_GUARD --> STOP
-    AGY_GUARD --> STOP
+    STOP(["<b>Settle / Stop Gate</b><br/><small>blocks on violations or<br/>unverified mutations</small>"])
+
+    SG_JSON -.->|"loads rules"| PI_GUARD
+    SG_JSON -.->|"loads rules"| AGY_GUARD
+    PI_GUARD -.->|"stop check"| STOP
+    PI_GUARD -->|"exec on mutate"| CHECK
+    AGY_GUARD -->|"exec on mutate"| CHECK
+    AGY_GUARD -.->|"stop check"| STOP
+    RULES -->|"violations → block & re-edit"| STOP
+
+    classDef config fill:#eff6ff,stroke:#60a5fa,stroke-width:1.25px,color:#1e3a8a
+    classDef worker fill:#f0fdfa,stroke:#2dd4bf,stroke-width:1.25px,color:#115e59
+    classDef orch fill:#eff6ff,stroke:#3b82f6,stroke-width:1.25px,color:#1e3a8a
+    classDef gate fill:#fffbeb,stroke:#f59e0b,stroke-width:1.25px,color:#78350f
+    classDef stop fill:#fff1f2,stroke:#f43f5e,stroke-width:1.5px,color:#881337
+
+    class SG_JSON config
+    class PI_LOOP,PI_GUARD worker
+    class AGY_LOOP,AGY_GUARD orch
+    class CHECK,RULES gate
+    class STOP stop
+
+    style WORKER fill:#f8fafc,stroke:#99f6e4,stroke-width:1.25px,color:#115e59
+    style ORCH fill:#f8fafc,stroke:#93c5fd,stroke-width:1.25px,color:#1e3a8a
+    style GATE_PIPE fill:#fffdf7,stroke:#fcd34d,stroke-width:1.25px,color:#78350f
 ```
 
 ### 3. Role Partitioning
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"background": "#ffffff", "primaryColor": "#f8fafc", "primaryTextColor": "#0f172a", "primaryBorderColor": "#cbd5e1", "lineColor": "#64748b", "textColor": "#0f172a", "edgeLabelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#cbd5e1", "fontFamily": "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, Inter, sans-serif", "fontSize": "13px"}, "flowchart": {"curve": "basis", "nodeSpacing": 30, "rankSpacing": 52, "padding": 16, "htmlLabels": true}}}%%
 flowchart LR
     subgraph UNIFIED["Unified Skill Pool"]
-        FIRST["First-party skills (~/.pi/agent/skills/)"]
-        THIRD["Third-party skills (~/.agents/skills/ -> symlinked)"]
-        PACK["Package skills (ponytail/skills/)"]
+        direction TB
+        FIRST("<b>First-Party Skills</b><br/><small>~/.pi/agent/skills/</small>")
+        THIRD("<b>Third-Party Skills</b><br/><small>~/.agents/skills/ (symlinked)</small>")
+        PACK("<b>Package Skills</b><br/><small>ponytail/skills/</small>")
     end
 
-    MANIFEST["skill-profiles.json"]
+    MANIFEST("<b>Role Manifest</b><br/><small>skill-profiles.json</small>")
 
     subgraph ROLES["Role Profiles"]
-        ORCH["orchestrator (synthesis, architecture, audits, research)"]
-        BOTH["both (shared baseline, context, gates, UI proof)"]
-        WORK["worker (editing, builds, deploys, local CLI ops)"]
+        direction TB
+        ORCH("<b>orchestrator</b><br/><small>synthesis · architecture · audits · research</small>")
+        BOTH("<b>both</b><br/><small>baseline · context · gates · UI proof</small>")
+        WORK("<b>worker</b><br/><small>editing · builds · deploys · local CLI</small>")
     end
 
-    AGY_OUT["agy / Gemini (orchestrator + both)"]
-    PI_OUT["pi / DeepSeek (full unified pool, worker focus)"]
+    subgraph TARGETS["Target Harnesses"]
+        direction TB
+        AGY_OUT(["<b>Antigravity agy · Gemini</b><br/><small>orchestrator + both</small>"])
+        PI_OUT(["<b>pi.dev · DeepSeek</b><br/><small>full unified pool · worker focus</small>"])
+    end
 
     FIRST --> MANIFEST
     THIRD --> MANIFEST
@@ -132,6 +191,22 @@ flowchart LR
     BOTH --> AGY_OUT
     BOTH --> PI_OUT
     WORK --> PI_OUT
+
+    classDef store fill:#ffffff,stroke:#cbd5e1,stroke-width:1.25px,color:#0f172a
+    classDef config fill:#f8fafc,stroke:#64748b,stroke-width:1.5px,color:#0f172a
+    classDef orch fill:#eff6ff,stroke:#3b82f6,stroke-width:1.25px,color:#1e3a8a
+    classDef shared fill:#fffbeb,stroke:#f59e0b,stroke-width:1.25px,color:#78350f
+    classDef worker fill:#f0fdfa,stroke:#14b8a6,stroke-width:1.25px,color:#115e59
+
+    class FIRST,THIRD,PACK store
+    class MANIFEST config
+    class ORCH,AGY_OUT orch
+    class BOTH shared
+    class WORK,PI_OUT worker
+
+    style UNIFIED fill:#f8fafc,stroke:#cbd5e1,stroke-width:1.25px,color:#334155
+    style ROLES fill:#f8fafc,stroke:#cbd5e1,stroke-width:1.25px,color:#334155
+    style TARGETS fill:#f8fafc,stroke:#94a3b8,stroke-width:1.25px,color:#0f172a
 ```
 
 ## Repository Layout
