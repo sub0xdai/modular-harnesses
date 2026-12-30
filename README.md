@@ -1,6 +1,5 @@
 # Modular Harnesses
 
-Single source for running multiple AI coding harnesses (`pi.dev`, Antigravity `agy`, and `~/.agents/`) with shared guardrails and role-partitioned skills.
 
 ## How It Works
 
