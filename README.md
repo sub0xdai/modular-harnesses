@@ -1,5 +1,7 @@
 # Modular Harnesses
 
+<img width="370" height="245" alt="image" src="https://github.com/user-attachments/assets/2af43a37-9d6c-463c-9c4d-02fe0bc0da19" />
+
 
 ## How It Works
 
