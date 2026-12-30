@@ -7,6 +7,8 @@
 
 If you use more than one AI coding CLI, each tool keeps its own skills, rules, and checks leading to drift. 
 
+I am aware other tools do this. But this is how I do this.
+
 ## Centrally Organized
 
 1. **One home for skills and rules (`~/.pi`).**
