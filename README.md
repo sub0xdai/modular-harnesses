@@ -1,21 +1,20 @@
 # Modular Harnesses
 
-Single source of truth for running multiple AI coding harnesses (`pi.dev`, Antigravity `agy`, and `~/.agents/`) side by side with shared guardrails and role-partitioned skills.
+Single source for running multiple AI coding harnesses (`pi.dev`, Antigravity `agy`, and `~/.agents/`) with shared guardrails and role-partitioned skills.
 
 ## How It Works
 
-If you use more than one AI coding CLI, each tool normally keeps its own skills, rules, and checks.
-That drifts fast.
+If you use more than one AI coding CLI, each tool keeps its own skills, rules, and checks leading to drift. 
 
-This setup keeps everything in one place and gives each tool only what it needs:
+## Centrally Organized
 
 1. **One home for skills and rules (`~/.pi`).**
    Your own skills, coding rules, and code checker (`__check.sh`) live here.
 2. **One folder for third-party skills (`~/.agents/skills/`).**
-   Skills you install from other people stay here and link into `~/.pi` automatically, so they never clutter your git history.
+   Skills installed from other people link into `~/.pi` automatically, so noclutter your git history.
 3. **One list of who gets what (`skill-profiles.json`).**
-   Each skill is tagged as `orchestrator` (planning, reviews, research), `worker` (editing, builds, local tools), or `both`.
-4. **One sync command (`sync-agy-skills.sh`) with walk-test drift checking (`walk-test`).**
+   Each skill tagged as `orchestrator` (planning, reviews, research), `worker` (editing, builds, local tools), or `both`.
+4. **One sync command (`sync-agy-skills.sh`) with drift checking (`walk-test`).**
    It reads that list, writes `~/.gemini/config/skills.json` so Antigravity (`agy`) only loads `orchestrator` and `both` skills, and runs `walk-test` to flag stale paths or unindexed authored config while ignoring runtime state directories.
 5. **One checker (`__check.sh`) and one guard rule primitive (`primitives/state-guard.json`).**
    Both `pi` (`state-guard.ts`) and `agy` (`bin/state-guard`) load the exact same classification regexes from `primitives/state-guard.json`, track indirect shell writes via git fingerprints, and run `__check.sh` after every mutation.
