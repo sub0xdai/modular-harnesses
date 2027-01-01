@@ -1,102 +1,144 @@
 #!/usr/bin/env bash
-set -euo pipefail
 
 HOME_DIR="${HOME%/}"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-AGENTS_SKILLS_DIR="${HOME_DIR}/.agents/skills"
 PI_SKILLS_DIR="${HOME_DIR}/.pi/agent/skills"
-PI_GITIGNORE="${HOME_DIR}/.pi/.gitignore"
 PI_MANIFEST="${HOME_DIR}/.pi/agent/skill-profiles.json"
 PI_SYNC_SCRIPT="${HOME_DIR}/.pi/agent/scripts/sync-agy-skills.sh"
-LOCAL_SYNC_SCRIPT="${SCRIPT_DIR}/sync-agy-skills.sh"
+PLUGIN_DST="${HOME_DIR}/.gemini/config/plugins/n0x-harness"
+
+tmp_mcp=''
+
+cleanup() {
+	if [[ -n "$tmp_mcp" ]]; then
+		rm -f "$tmp_mcp"
+	fi
+}
+
+die() {
+	printf 'bootstrap: %s\n' "$1" >&2
+	exit 1
+}
+
+assert_home() {
+	if [[ -z "$HOME_DIR" ]]; then
+		die 'HOME is empty'
+	fi
+	if [[ "$HOME_DIR" != /* ]]; then
+		die "HOME must be absolute: $HOME_DIR"
+	fi
+}
 
 assert_dir() {
-  local path="$1"
-  if [[ ! -d "$path" ]]; then
-    printf 'bootstrap: missing directory: %s\n' "$path" >&2
-    exit 1
-  fi
+	local path="$1"
+	if [[ ! -d "$path" ]]; then
+		die "missing directory: $path"
+	fi
 }
 
-ensure_gitignore_entry() {
-  local entry="$1"
-  if [[ ! -f "$PI_GITIGNORE" ]]; then
-    printf '%s\n' "$entry" > "$PI_GITIGNORE"
-    return
-  fi
-  if ! grep -Fxq "$entry" "$PI_GITIGNORE"; then
-    printf '%s\n' "$entry" >> "$PI_GITIGNORE"
-  fi
+assert_file() {
+	local path="$1"
+	if [[ ! -f "$path" ]]; then
+		die "missing file: $path"
+	fi
 }
 
-link_third_party_skills() {
-  if [[ ! -d "$AGENTS_SKILLS_DIR" ]]; then
-    printf 'bootstrap: %s not found, skipping third-party symlinks\n' "$AGENTS_SKILLS_DIR"
-    return
-  fi
+resolve_repo_dir() {
+	local script_path="${BASH_SOURCE[0]}"
+	local script_dir="${script_path%/*}"
+	if [[ "$script_dir" == "$script_path" ]]; then
+		script_dir='.'
+	fi
+	realpath -m "${script_dir}/.."
+}
 
-  local collisions=0
-  local src
-  for src in "$AGENTS_SKILLS_DIR"/*/; do
-    [[ -d "$src" ]] || continue
-    local target="${src%/}"
-    local name
-    name="$(basename "$target")"
-    local dst="${PI_SKILLS_DIR}/${name}"
+render_mcp_config() {
+	local tmpl="$1"
+	local out="$2"
+	local out_dir="${out%/*}"
+	tmp_mcp=$(mktemp -p "$out_dir" --suffix=.json) || \
+		die 'mktemp failed for mcp_config.json'
+	jq --arg home "$HOME_DIR" '
+		walk(if type == "string" then gsub("\\$HOME"; $home) else . end)
+	' "$tmpl" > "$tmp_mcp" || die 'jq failed for mcp_config.json'
+	if grep -qE '~/|\$HOME' "$tmp_mcp"; then
+		die "unexpanded home path in $tmp_mcp"
+	fi
+	mv "$tmp_mcp" "$out" || die 'failed to write mcp_config.json'
+	tmp_mcp=''
+	chmod 0644 "$out" || die 'chmod failed on mcp_config.json'
+}
 
-    if [[ -L "$dst" ]]; then
-      local current
-      current="$(readlink -f "$dst" || true)"
-      local expected
-      expected="$(readlink -f "$target")"
-      if [[ "$current" == "$expected" ]]; then
-        ensure_gitignore_entry "agent/skills/${name}"
-        continue
-      fi
-      printf 'bootstrap: symlink collision for %s (points to %s)\n' "$name" "$current" >&2
-      collisions=$((collisions + 1))
-      continue
-    fi
+install_plugin() {
+	local repo_dir="$1"
+	local plugin_src="${repo_dir}/plugins/n0x-harness"
+	local tmpl="${PLUGIN_DST}/mcp_config.json.template"
+	local cfg="${PLUGIN_DST}/mcp_config.json"
+	if [[ -d "$PLUGIN_DST" || ! -d "$plugin_src" ]]; then
+		return 0
+	fi
+	mkdir -p "${PLUGIN_DST%/*}" || die 'mkdir failed for plugins dir'
+	cp -R "$plugin_src" "$PLUGIN_DST" || die 'failed to copy plugin'
+	if [[ -f "$tmpl" && ! -f "$cfg" ]]; then
+		render_mcp_config "$tmpl" "$cfg"
+	fi
+	if [[ -f "${PLUGIN_DST}/scripts/notify.sh" ]]; then
+		chmod +x "${PLUGIN_DST}/scripts/notify.sh" || \
+			die 'chmod failed on notify.sh'
+	fi
+	printf 'bootstrap: installed plugin to %s\n' "$PLUGIN_DST"
+}
 
-    if [[ -e "$dst" ]]; then
-      printf 'bootstrap: collision for %s (existing non-symlink at %s)\n' "$name" "$dst" >&2
-      collisions=$((collisions + 1))
-      continue
-    fi
+build_plugin_bins() {
+	local guard_cmd="${PLUGIN_DST}/cmd/state-guard"
+	local walk_cmd="${PLUGIN_DST}/cmd/walk-test"
+	local guard_bin="${PLUGIN_DST}/bin/state-guard"
+	local walk_bin="${PLUGIN_DST}/bin/walk-test"
+	if ! command -v go >/dev/null 2>&1; then
+		return 0
+	fi
+	if [[ ! -d "$guard_cmd" ]]; then
+		return 0
+	fi
+	mkdir -p "${PLUGIN_DST}/bin" || die 'mkdir failed for plugin bin'
+	if [[ ! -x "$guard_bin" ]]; then
+		(
+			cd "$PLUGIN_DST" || exit 1
+			go build -o ./bin/state-guard ./cmd/state-guard
+		) || die 'go build state-guard failed'
+	fi
+	if [[ -d "$walk_cmd" && ! -x "$walk_bin" ]]; then
+		(
+			cd "$PLUGIN_DST" || exit 1
+			go build -o ./bin/walk-test ./cmd/walk-test
+		) || die 'go build walk-test failed'
+	fi
+}
 
-    ln -s "$target" "$dst"
-    ensure_gitignore_entry "agent/skills/${name}"
-    printf 'bootstrap: linked %s -> %s\n' "$dst" "$target"
-  done
-
-  if (( collisions > 0 )); then
-    printf 'bootstrap: %d collision(s) detected; resolve before continuing\n' "$collisions" >&2
-    exit 1
-  fi
+run_sync() {
+	local repo_dir="$1"
+	local local_sync="${repo_dir}/scripts/sync-agy-skills.sh"
+	if [[ -x "$PI_SYNC_SCRIPT" ]]; then
+		"$PI_SYNC_SCRIPT" || die 'sync-agy-skills.sh failed'
+		return 0
+	fi
+	assert_file "$local_sync"
+	bash "$local_sync" || die 'local sync-agy-skills.sh failed'
 }
 
 main() {
-  command -v jq >/dev/null 2>&1 || {
-    printf 'bootstrap: jq is required\n' >&2
-    exit 1
-  }
-  assert_dir "$PI_SKILLS_DIR"
-
-  if [[ ! -f "$PI_MANIFEST" ]]; then
-    printf 'bootstrap: missing %s (copy templates/skill-profiles.json first)\n' "$PI_MANIFEST" >&2
-    exit 1
-  fi
-
-  link_third_party_skills
-
-  if [[ -x "$PI_SYNC_SCRIPT" ]]; then
-    "$PI_SYNC_SCRIPT"
-  else
-    assert_dir "$(dirname "$LOCAL_SYNC_SCRIPT")"
-    bash "$LOCAL_SYNC_SCRIPT"
-  fi
-
-  printf 'bootstrap: sync complete\n'
+	local repo_dir
+	trap cleanup EXIT
+	assert_home
+	if ! command -v jq >/dev/null 2>&1; then
+		die 'jq is required'
+	fi
+	assert_dir "$PI_SKILLS_DIR"
+	assert_file "$PI_MANIFEST"
+	repo_dir=$(resolve_repo_dir) || die 'failed to resolve repo dir'
+	install_plugin "$repo_dir"
+	build_plugin_bins
+	run_sync "$repo_dir"
+	printf 'bootstrap: complete\n'
 }
 
 main "$@"

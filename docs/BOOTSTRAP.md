@@ -7,7 +7,7 @@ This runbook sets up the unified `pi.dev`, Antigravity (`agy`), and `~/.agents/`
 - `git`
 - `jq`
 - `node` / `npm` (for `pi` and `npx skills`)
-- `go` (to build the Antigravity `state-guard` hook binary if not prebuilt)
+- `go` (to compile the Antigravity `state-guard` and `walk-test` binaries)
 - `pi` CLI and `agy` CLI installed in `PATH`
 
 ## 1. Clone the Canonical Config and This Repo
@@ -39,9 +39,12 @@ Confirm the `ponytail` skills directory exists at:
 ls -la "$HOME/.pi/agent/git/github.com/DietrichGebert/ponytail/skills"
 ```
 
-## 3. Restore Third-Party Skills in `~/.agents/`
+## 3. Restore Third-Party Skills in `~/.agents/skills/`
 
-If you carry over `~/.agents/.skill-lock.json`, reinstall each skill listed in `.skill-lock.json` into `~/.agents/skills/` using `npx skills add`:
+Third-party skills live directly under `~/.agents/skills/` as the `"agents"` source pool in `skill-profiles.json`.
+No symlinks are created inside `~/.pi/agent/skills/`.
+
+If you carry over `~/.agents/.skill-lock.json`, reinstall the lockfile-tracked skills using `npx skills add`:
 
 ```bash
 jq -r '.skills | to_entries[] | .value.source' "$HOME/.agents/.skill-lock.json" | sort -u | while read -r repo; do
@@ -49,7 +52,10 @@ jq -r '.skills | to_entries[] | .value.source' "$HOME/.agents/.skill-lock.json" 
 done
 ```
 
-Verify that skill directories exist under `$HOME/.agents/skills/`:
+Note that `.skill-lock.json` only restores skills installed via `npx skills`.
+Any manually installed directories under `~/.agents/skills/` must be restored separately (for example from backup or their upstream repos) before running sync.
+
+Verify that all expected skill directories exist under `$HOME/.agents/skills/`:
 
 ```bash
 find "$HOME/.agents/skills" -mindepth 1 -maxdepth 1 -type d ! -name '.*' | sort
@@ -73,43 +79,49 @@ Run `bootstrap.sh` from `modular-harnesses`:
 "$HOME/modular-harnesses/scripts/bootstrap.sh"
 ```
 
-This script is idempotent and performs three actions:
+This script is idempotent and performs four actions:
 
-1. Symlinks every skill directory in `~/.agents/skills/` into `~/.pi/agent/skills/` without overwriting existing directories.
-2. Appends each symlinked skill path (`agent/skills/<name>`) to `~/.pi/.gitignore` if missing.
-3. Runs `sync-agy-skills.sh` to generate `~/.gemini/config/skills.json` with absolute `$HOME`-resolved paths and zero `~/` prefixes.
+1. Verifies `jq`, `~/.pi/agent/skills`, and `~/.pi/agent/skill-profiles.json` exist.
+2. Installs `modular-harnesses/plugins/n0x-harness/` to `~/.gemini/config/plugins/n0x-harness/` if missing, rendering `mcp_config.json.template` to `mcp_config.json` with `$HOME` resolved.
+3. Compiles `./bin/state-guard` and `./bin/walk-test` if `go` is installed and either binary is missing.
+4. Runs `sync-agy-skills.sh` to update both `~/.gemini/config/skills.json` (absolute `$HOME`-resolved `include_only` entries plus top-level `exclude`) and `~/.pi/agent/settings.json` (top-level `skills` filters plus the `ponytail` package filter), then executes `walk-test`.
 
-## 6. Build the Antigravity `state-guard` and `walk-test` Binaries (If Applicable)
+## 6. Build and Test the Antigravity `n0x-harness` Plugin
 
-If `~/.gemini/config/plugins/n0x-harness/` is present on the new machine, compile both Go binaries for the local OS and CPU architecture:
+If you need to install or rebuild the plugin manually from `modular-harnesses/plugins/n0x-harness/`, copy it into `~/.gemini/config/plugins/n0x-harness/`, resolve `$HOME` in `mcp_config.json.template` into `mcp_config.json`, compile both Go binaries, and run the Go test suite with the race detector:
 
 ```bash
 (
   cd "$HOME/.gemini/config/plugins/n0x-harness" &&
   go build -o ./bin/state-guard ./cmd/state-guard &&
-  go build -o ./bin/walk-test ./cmd/walk-test
+  go build -o ./bin/walk-test ./cmd/walk-test &&
+  go test -count=1 -race ./...
 )
 ```
 
 ## 7. Verify Everything
 
-Run the verification suite to confirm all gates, guards, and configs are clean:
+Run the verification suite to confirm all gates, guards, plugin tests, and configs are clean:
 
 ```bash
-jq . "$HOME/.gemini/config/skills.json" >/dev/null
-jq . "$HOME/.pi/agent/primitives/state-guard.json" >/dev/null
-grep -c '~/' "$HOME/.gemini/config/skills.json" || true
+jq empty "$HOME/.gemini/config/skills.json"
+jq empty "$HOME/.pi/agent/settings.json"
+jq empty "$HOME/.pi/agent/primitives/state-guard.json"
+grep -cE '~/|\$HOME' "$HOME/.gemini/config/skills.json" || true
 node "$HOME/.pi/agent/extensions/state-guard.check.mjs"
+node "$HOME/.pi/agent/extensions/compact-tui.check.mjs"
 bash "$HOME/.pi/agent/scripts/__check.test.sh"
-"$HOME/.gemini/config/plugins/n0x-harness/bin/walk-test"
+(cd "$HOME/.gemini/config/plugins/n0x-harness" && go test -count=1 -race ./...)
+"$HOME/.gemini/config/plugins/n0x-harness/bin/walk-test" --strict
 git -C "$HOME/.pi" status -s
 ```
 
 Expected results:
 
-- `jq .` exits `0` on both `skills.json` and `primitives/state-guard.json`.
-- `grep -c '~/'` returns `0`.
-- `state-guard.check.mjs` prints `state-guard: all assertions passed`.
+- `jq empty` exits `0` on `skills.json`, `settings.json`, and `primitives/state-guard.json`.
+- `grep -cE '~/|\$HOME'` returns `0` on `skills.json`.
+- `state-guard.check.mjs` and `compact-tui.check.mjs` pass all assertions.
 - `__check.test.sh` passes all tests.
-- `walk-test` prints `walk-test: clean (0 drift findings)` or lists specific stale/unindexed paths to reconcile.
-- `git status` in `~/.pi` shows zero untracked third-party symlinks.
+- `go test -count=1 -race ./...` passes both `cmd/state-guard` and `cmd/walk-test`.
+- `walk-test --strict` prints `walk-test: clean (0 drift findings)` and exits `0`.
+- `git status` in `~/.pi` is clean with zero stray third-party symlinks.

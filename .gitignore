@@ -7,3 +7,5 @@
 .DS_Store
 Thumbs.db
 tmp/
+plugins/n0x-harness/bin/
+plugins/n0x-harness/mcp_config.json

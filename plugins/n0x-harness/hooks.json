@@ -1,0 +1,51 @@
+{
+  "state-guard": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./bin/state-guard",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./bin/state-guard",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "read_file|edit_file|write_file|run_command|call_mcp_tool|.*kitesurf.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./bin/state-guard",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./bin/state-guard",
+        "timeout": 20
+      }
+    ]
+  },
+  "notifications": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./scripts/notify.sh",
+        "timeout": 5
+      }
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "mcpServers": {
+    "kitesurf": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "chrome-devtools-mcp@latest",
+        "--wsEndpoint=wss://<kitesurf-host>/devtools/browser"
+      ]
+    },
+    "qmd": {
+      "command": "$HOME/.bun/bin/qmd",
+      "args": [
+        "mcp"
+      ]
+    },
+    "openboard": {
+      "command": "$HOME/.local/bin/openboard",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

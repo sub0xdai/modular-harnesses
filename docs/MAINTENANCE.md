@@ -1,11 +1,16 @@
 # Skill Maintenance Guide
 
-All skills live in one unified storage pool under `~/.pi/agent/skills/` (plus package skill directories like `ponytail/skills`) and are partitioned by role in `~/.pi/agent/skill-profiles.json`.
+Skills live across three canonical source pools declared in `~/.pi/agent/skill-profiles.json`:
+- `pi`: `~/.pi/agent/skills` (first-party skills tracked in `~/.pi`)
+- `agents`: `~/.agents/skills` (third-party skills, kept out of `~/.pi`)
+- `ponytail`: `~/.pi/agent/git/github.com/DietrichGebert/ponytail/skills` (package skills)
+
+`sync-agy-skills.sh` reads `skill-profiles.json` and updates both `~/.gemini/config/skills.json` (Antigravity `include_only` + top-level `exclude`) and `~/.pi/agent/settings.json` (`pi` top-level `skills` filters + `ponytail` package filter) in one pass.
 
 ## Adding a First-Party Skill
 
 1. Create `~/.pi/agent/skills/<name>/SKILL.md` with YAML frontmatter (`name` and `description`).
-2. Add the skill to `~/.pi/agent/skill-profiles.json`:
+2. Add the skill to `~/.pi/agent/skills/AGENTS.md` and `~/.pi/agent/skill-profiles.json`:
 
 ```json
 "<name>": { "source": "pi", "role": "orchestrator" }
@@ -17,62 +22,62 @@ All skills live in one unified storage pool under `~/.pi/agent/skills/` (plus pa
 "$HOME/.pi/agent/scripts/sync-agy-skills.sh"
 ```
 
-4. Verify both the skill file and generated config:
+4. Verify the skill file, generated `agy` config, and updated `pi` settings:
 
 ```bash
 "$HOME/.pi/agent/scripts/__check.sh" "$HOME/.pi/agent/skills/<name>/SKILL.md"
-jq -e --arg s "<name>" '.entries[0].include_only | index($s) != null' "$HOME/.gemini/config/skills.json"
+jq -e --arg s "<name>" '.entries[] | select(.path | endswith("/.pi/agent/skills")) | .include_only | index($s) != null' "$HOME/.gemini/config/skills.json"
+jq .skills "$HOME/.pi/agent/settings.json"
 ```
 
-5. Commit the new skill and `skill-profiles.json` inside `~/.pi`.
+5. Commit the new skill, `skills/AGENTS.md`, and `skill-profiles.json` inside `~/.pi`.
 
 ## Adding a Third-Party Skill (`~/.agents/skills/`)
 
-1. Install the skill into `~/.agents/skills/<name>` (for example via `npx skills add <repo> -g`).
-2. Run `bootstrap.sh` to create the symlink into `~/.pi/agent/skills/<name>` and ignore it in `~/.pi/.gitignore`:
+1. Install the skill into `~/.agents/skills/<name>` (for example via `npx skills add <repo> -g`, or manually).
+2. Add an entry using `"source": "agents"` to `~/.pi/agent/skill-profiles.json`:
 
-```bash
-"$HOME/modular-harnesses/scripts/bootstrap.sh"
+```json
+"<name>": { "source": "agents", "role": "orchestrator" }
 ```
 
-3. Add `"<name>": { "source": "pi", "role": "orchestrator" | "worker" | "both" }` to `~/.pi/agent/skill-profiles.json`.
-4. Re-run `sync-agy-skills.sh`:
+   Choose `"orchestrator"`, `"worker"`, or `"both"` for `"role"`.
+3. Re-run `sync-agy-skills.sh`:
 
 ```bash
 "$HOME/.pi/agent/scripts/sync-agy-skills.sh"
 ```
 
-5. Confirm `git -C "$HOME/.pi" status -s` shows no untracked third-party files.
+   This updates both `~/.gemini/config/skills.json` and `~/.pi/agent/settings.json` without creating any symlinks in `~/.pi/agent/skills/`.
+4. Confirm `git -C "$HOME/.pi" status -s` only shows `agent/skill-profiles.json` and `agent/settings.json`.
 
 ## Reassigning a Skill's Role
 
 1. Edit the `"role"` field (`"orchestrator"`, `"worker"`, or `"both"`) for that skill in `~/.pi/agent/skill-profiles.json`.
 2. Re-run `"$HOME/.pi/agent/scripts/sync-agy-skills.sh"`.
-3. Confirm the change in `~/.gemini/config/skills.json` with `jq .`.
+3. Confirm the change in both `~/.gemini/config/skills.json` and `~/.pi/agent/settings.json` with `jq`.
 
 ## Pruning or Removing a Skill
 
 ### First-Party Skill
 
 1. Remove the directory `~/.pi/agent/skills/<name>`.
-2. Remove `"<name>"` from `~/.pi/agent/skill-profiles.json`.
+2. Remove `<name>` from `~/.pi/agent/skills/AGENTS.md` and `~/.pi/agent/skill-profiles.json`.
 3. Re-run `"$HOME/.pi/agent/scripts/sync-agy-skills.sh"`.
 
 ### Third-Party Skill
 
-1. Remove the symlink `~/.pi/agent/skills/<name>`.
-2. Remove the source directory `~/.agents/skills/<name>` (and update `.skill-lock.json` if needed).
-3. Remove `agent/skills/<name>` from `~/.pi/.gitignore`.
-4. Remove `"<name>"` from `~/.pi/agent/skill-profiles.json`.
-5. Re-run `"$HOME/.pi/agent/scripts/sync-agy-skills.sh"`.
+1. Remove the source directory `~/.agents/skills/<name>` (and update `~/.agents/.skill-lock.json` if it was installed via `npx skills`).
+2. Remove `"<name>"` from `~/.pi/agent/skill-profiles.json`.
+3. Re-run `"$HOME/.pi/agent/scripts/sync-agy-skills.sh"`.
 
 ## Auditing Drift Between Disk and Manifest
 
-Run this diff to confirm every skill directory on disk is present in `skill-profiles.json`:
+Run this diff to confirm every skill directory across all three source pools is present in `skill-profiles.json`:
 
 ```bash
 diff -u \
-  <(for d in "$HOME/.pi/agent/skills" "$HOME/.pi/agent/git/github.com/DietrichGebert/ponytail/skills"; do
+  <(for d in "$HOME/.pi/agent/skills" "$HOME/.agents/skills" "$HOME/.pi/agent/git/github.com/DietrichGebert/ponytail/skills"; do
       find "$d" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) ! -name '.*' -printf '%f\n'
     done | sort) \
   <(jq -r '.skills | keys[]' "$HOME/.pi/agent/skill-profiles.json" | sort)
@@ -82,14 +87,17 @@ An empty diff means disk and manifest match 100%.
 
 ## Automated Walk-Test Drift Check (`walk-test`)
 
-`sync-agy-skills.sh` automatically invokes `~/.gemini/config/plugins/n0x-harness/bin/walk-test` after syncing `skills.json`.
-`walk-test` audits authored configuration and routing maps while explicitly ignoring runtime state directories (`sessions/`, `pi-fff/`, `web-search-cache/`, `models-store.json`, `install/`, `npm/`, `git/`, `bin/`, `auth.json`, `pi-web-access/`):
+`sync-agy-skills.sh` automatically invokes `~/.gemini/config/plugins/n0x-harness/bin/walk-test` after syncing `skills.json` and `settings.json`.
+`walk-test` audits authored configuration and routing maps while explicitly ignoring known runtime state entries (`sessions/`, `pi-fff/`, `web-search-cache/`, `models-store.json`, `install/`, `npm/`, `git/`, `bin/`, `auth.json`, `pi-web-access/`):
 
 - `~/1-projects/AGENTS.md` (missing listed projects, broken entry docs, and unlisted directories)
-- `~/.pi/agent/AGENTS.md` child DOX links
-- `~/.pi/agent/primitives/AGENTS.md` (missing/unindexed primitives and JSON validity)
-- `~/.pi/agent/extensions/AGENTS.md` (missing/unindexed local extensions)
-- `~/.pi/agent/skill-profiles.json` (every declared skill has a `SKILL.md` in its source root)
+- Top-level `~/.pi/agent/` (flags unexpected files or directories outside the known authored and runtime allowlist, plus checks child DOX links in `~/.pi/agent/AGENTS.md`)
+- `~/.pi/agent/skills/AGENTS.md` (missing or unindexed first-party skill directories)
+- `~/.pi/agent/prompts/AGENTS.md` (missing or unindexed prompt templates)
+- `~/.pi/agent/themes/AGENTS.md` (missing, invalid JSON, or unindexed local theme files)
+- `~/.pi/agent/extensions/AGENTS.md` (missing or unindexed local extensions)
+- `~/.pi/agent/primitives/AGENTS.md` (missing, invalid JSON, or unindexed primitives)
+- Bidirectional `~/.pi/agent/skill-profiles.json` (every declared skill has a `SKILL.md` in its source root, and every skill directory with a `SKILL.md` across all declared sources is listed in `skill-profiles.json`)
 
 Pass `--strict` to exit non-zero on any drift finding (for example in CI or pre-push checks):
 
@@ -106,6 +114,7 @@ Both `pi.dev` (`~/.pi/agent/extensions/state-guard.ts`) and Antigravity (`n0x-ha
 3. Verify both harnesses without recompiling:
 
 ```bash
-jq . "$HOME/.pi/agent/primitives/state-guard.json" >/dev/null
+jq empty "$HOME/.pi/agent/primitives/state-guard.json"
 node "$HOME/.pi/agent/extensions/state-guard.check.mjs"
+(cd "$HOME/.gemini/config/plugins/n0x-harness" && go test -count=1 -race ./...)
 ```

@@ -1,23 +1,58 @@
 {
+  "exclude": [
+    "cloudflare-devops",
+    "correct",
+    "knap",
+    "obsidian-headless",
+    "shannon",
+    "stripe-projects",
+    "typesafe-ai",
+    "upgrade-stripe"
+  ],
   "entries": [
     {
       "path": "$HOME/.pi/agent/skills",
       "include_only": [
         "adr",
         "audit",
+        "bash-style",
         "benchmark-checklist",
         "blast-radius",
+        "blood",
         "diff-review",
+        "fanout",
         "handoff",
+        "humanizer",
         "mode",
+        "nuclear-review",
+        "project-orientation",
         "prolong",
-        "reframe",
-        "security-audit",
-        "sesh",
+        "socratic-tutor",
+        "statechart",
+        "ste-writing",
         "typescript-best-practices",
+        "vault-context",
         "verify-ui",
         "vox",
         "why"
+      ]
+    },
+    {
+      "path": "$HOME/.agents/skills",
+      "include_only": [
+        "defuddle",
+        "excalidraw-skill",
+        "find-skills",
+        "json-canvas",
+        "obsidian-bases",
+        "obsidian-cli",
+        "obsidian-markdown",
+        "reverse-engineer-anything",
+        "security-audit",
+        "sesh",
+        "stripe-best-practices",
+        "stripe-directory",
+        "ui-design-system"
       ]
     },
     {
@@ -25,7 +60,11 @@
       "include_only": [
         "ponytail",
         "ponytail-audit",
-        "ponytail-review"
+        "ponytail-debt",
+        "ponytail-gain",
+        "ponytail-help",
+        "ponytail-review",
+        "ponytail-task-to-pr"
       ]
     }
   ]
