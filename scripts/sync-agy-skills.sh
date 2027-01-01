@@ -5,6 +5,8 @@ HOME_PREFIX="${HOME_DIR}/"
 MANIFEST="${HOME_DIR}/.pi/agent/skill-profiles.json"
 OUTPUT="${HOME_DIR}/.gemini/config/skills.json"
 PI_SETTINGS="${HOME_DIR}/.pi/agent/settings.json"
+GROK_SYNC="${HOME_DIR}/.pi/agent/scripts/sync-grok-skills.sh"
+GROK_CONFIG="${HOME_DIR}/.grok/config.toml"
 WALK_BIN="${HOME_DIR}/.gemini/config/plugins/n0x-harness/bin/walk-test"
 PONYTAIL_PKG='git:github.com/DietrichGebert/ponytail'
 
@@ -229,6 +231,9 @@ main() {
 	validate_sources
 	sync_agy_skills
 	sync_pi_settings
+	if [[ -x "$GROK_SYNC" && -f "$GROK_CONFIG" ]]; then
+		"$GROK_SYNC" || die 'sync-grok-skills failed'
+	fi
 	if [[ -x "$WALK_BIN" ]]; then
 		"$WALK_BIN" || true
 	fi

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -32,6 +33,20 @@ type HookInput struct {
 	ContinuationActive bool     `json:"continuationActive"`
 }
 
+type GrokHookInput struct {
+	SessionID      string         `json:"sessionId"`
+	HookEventName  string         `json:"hookEventName"`
+	HookEventSnake string         `json:"hook_event_name"`
+	Cwd            string         `json:"cwd"`
+	WorkspaceRoot  string         `json:"workspaceRoot"`
+	ToolUseID      string         `json:"toolUseId"`
+	ToolName       string         `json:"toolName"`
+	ResolvedPath   string         `json:"resolvedPath"`
+	ToolInput      map[string]any `json:"toolInput"`
+	StopHookActive bool           `json:"stopHookActive"`
+	Reason         string         `json:"reason"`
+}
+
 type PreToolOutput struct {
 	Decision string `json:"decision"`
 	Reason   string `json:"reason,omitempty"`
@@ -39,6 +54,11 @@ type PreToolOutput struct {
 
 type PostToolOutput struct {
 	OverwriteResult string `json:"overwriteResult,omitempty"`
+}
+
+type GrokPostOutput struct {
+	Decision string `json:"decision,omitempty"`
+	Reason   string `json:"reason,omitempty"`
 }
 
 type StopOutput struct {
@@ -527,7 +547,7 @@ func handlePreToolUse(rules CompiledRules, in HookInput) PreToolOutput {
 		st := loadState(in.ConversationID)
 		switch in.ToolCall.Name {
 		case "edit_file", "write_file":
-			raw := argString(in.ToolCall.Args, "Path", "path")
+			raw := argString(in.ToolCall.Args, "Path", "path", "file_path", "target_file")
 			full, err := normalizePath(in.Cwd, raw)
 			if err != nil || isVendored(full) {
 				return
@@ -610,12 +630,12 @@ func handlePostToolUse(rules CompiledRules, in HookInput) PostToolOutput {
 		name := in.ToolCall.Name
 		switch {
 		case name == "read_file" || name == "view_file":
-			raw := argString(in.ToolCall.Args, "Path", "path")
+			raw := argString(in.ToolCall.Args, "Path", "path", "file_path", "target_file")
 			if full, err := normalizePath(in.Cwd, raw); err == nil && !isVendored(full) {
 				st.Read[full] = true
 			}
 		case name == "edit_file" || name == "write_file":
-			raw := argString(in.ToolCall.Args, "Path", "path")
+			raw := argString(in.ToolCall.Args, "Path", "path", "file_path", "target_file")
 			if full, err := normalizePath(in.Cwd, raw); err == nil && !isVendored(full) {
 				st.Read[full] = true
 				st.Dirty[full] = true
@@ -724,6 +744,140 @@ func buildStopOutput(dirty, unproven, failing []string, proof bool) StopOutput {
 	return StopOutput{Decision: "continue", Reason: reason}
 }
 
+func normalizeGrokEvent(snake, camel string) string {
+	raw := snake
+	if raw == "" {
+		raw = camel
+	}
+	switch raw {
+	case "session_start":
+		return "SessionStart"
+	case "pre_tool_use":
+		return "PreToolUse"
+	case "post_tool_use":
+		return "PostToolUse"
+	case "stop":
+		return "Stop"
+	default:
+		return raw
+	}
+}
+
+func normalizeGrokToolName(name string) string {
+	switch name {
+	case "read_file", "Read":
+		return "read_file"
+	case "search_replace", "hashline_edit", "Edit", "StrReplace", "MultiEdit":
+		return "edit_file"
+	case "write", "Write":
+		return "write_file"
+	case "run_terminal_command", "Bash", "Shell":
+		return "run_command"
+	default:
+		return name
+	}
+}
+
+func normalizeGrokInput(g GrokHookInput) HookInput {
+	convID := ""
+	if g.SessionID != "" {
+		convID = "grok-" + g.SessionID
+	}
+	event := normalizeGrokEvent(g.HookEventSnake, g.HookEventName)
+	cwd := g.Cwd
+	if cwd == "" {
+		cwd = g.WorkspaceRoot
+	}
+	args := make(map[string]any, len(g.ToolInput)+1)
+	for k, v := range g.ToolInput {
+		args[k] = v
+	}
+	if g.ResolvedPath != "" {
+		args["path"] = g.ResolvedPath
+	}
+	termReason := ""
+	if event == "Stop" {
+		if g.Reason == "" || g.Reason == "end_turn" {
+			termReason = "NO_TOOL_CALL"
+		} else {
+			termReason = g.Reason
+		}
+	}
+	return HookInput{
+		ConversationID: convID,
+		HookEventName:  event,
+		Cwd:            cwd,
+		ToolCall: ToolCall{
+			ID:   g.ToolUseID,
+			Name: normalizeGrokToolName(g.ToolName),
+			Args: args,
+		},
+		TerminationReason:  termReason,
+		ContinuationActive: g.StopHookActive,
+	}
+}
+
+func handleGrokPostToolUse(rules CompiledRules, in HookInput) GrokPostOutput {
+	out := handlePostToolUse(rules, in)
+	if out.OverwriteResult != "" {
+		return GrokPostOutput{Decision: "block", Reason: out.OverwriteResult}
+	}
+	return GrokPostOutput{}
+}
+
+func handleGrokStop(rules CompiledRules, in HookInput) StopOutput {
+	out := handleStop(rules, in)
+	if out.Decision == "continue" {
+		return StopOutput{Decision: "block", Reason: out.Reason}
+	}
+	return StopOutput{}
+}
+
+func dispatchAgy(rules CompiledRules, raw []byte) any {
+	var in HookInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return map[string]any{}
+	}
+	switch in.HookEventName {
+	case "SessionStart":
+		handleSessionStart(in)
+		return map[string]any{}
+	case "PreToolUse":
+		return handlePreToolUse(rules, in)
+	case "PostToolUse":
+		return handlePostToolUse(rules, in)
+	case "Stop":
+		return handleStop(rules, in)
+	default:
+		return map[string]any{}
+	}
+}
+
+func dispatchGrokEvent(rules CompiledRules, g GrokHookInput) any {
+	in := normalizeGrokInput(g)
+	switch in.HookEventName {
+	case "SessionStart":
+		handleSessionStart(in)
+		return map[string]any{}
+	case "PreToolUse":
+		return handlePreToolUse(rules, in)
+	case "PostToolUse":
+		return handleGrokPostToolUse(rules, in)
+	case "Stop":
+		return handleGrokStop(rules, in)
+	default:
+		return map[string]any{}
+	}
+}
+
+func dispatchGrok(rules CompiledRules, raw []byte) any {
+	var g GrokHookInput
+	if err := json.Unmarshal(raw, &g); err != nil {
+		return map[string]any{}
+	}
+	return dispatchGrokEvent(rules, g)
+}
+
 func emitJSON(v any) {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetEscapeHTML(false)
@@ -731,13 +885,10 @@ func emitJSON(v any) {
 }
 
 func main() {
+	harness := flag.String("harness", "agy", "hook harness schema")
+	flag.Parse()
 	raw, err := io.ReadAll(os.Stdin)
 	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
-		emitJSON(map[string]any{})
-		return
-	}
-	var in HookInput
-	if err := json.Unmarshal(raw, &in); err != nil {
 		emitJSON(map[string]any{})
 		return
 	}
@@ -746,16 +897,11 @@ func main() {
 		emitJSON(map[string]any{})
 		return
 	}
-	switch in.HookEventName {
-	case "SessionStart":
-		handleSessionStart(in)
-		emitJSON(map[string]any{})
-	case "PreToolUse":
-		emitJSON(handlePreToolUse(rules, in))
-	case "PostToolUse":
-		emitJSON(handlePostToolUse(rules, in))
-	case "Stop":
-		emitJSON(handleStop(rules, in))
+	switch *harness {
+	case "agy":
+		emitJSON(dispatchAgy(rules, raw))
+	case "grok":
+		emitJSON(dispatchGrok(rules, raw))
 	default:
 		emitJSON(map[string]any{})
 	}

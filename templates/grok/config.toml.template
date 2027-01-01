@@ -1,0 +1,85 @@
+[cli]
+channel = "unified"
+installer = "internal"
+
+[cli.channels.unified]
+binary = "agent-host"
+sources = [
+    { url = "https://x.ai/cli/unified", auth = "anonymous" },
+    { url = "https://storage.googleapis.com/grok-build-public-artifacts/cli/unified", auth = "anonymous" }, # @waiver TB-09: grok-managed unified channel URL
+]
+
+[compat.cursor]
+skills = false
+rules = false
+agents = false
+mcps = false
+hooks = false
+sessions = false
+
+[compat.claude]
+skills = false
+rules = false
+agents = false
+mcps = false
+hooks = false
+sessions = false
+
+[plugins]
+disabled = [
+    "claude-mem",
+    "code-simplifier",
+    "context7",
+    "document-skills",
+    "frontend-design",
+    "impeccable",
+    "marketing-skills",
+    "ralph-loop",
+    "ralph-wiggum",
+    "superpowers",
+]
+
+[paths]
+extra_rule_dirs = ["~/.gemini/config/plugins/n0x-harness/rules"]
+
+[mcp_servers.kitesurf]
+command = "npx"
+args = [
+    "-y",
+    "chrome-devtools-mcp@latest",
+    "--wsEndpoint=wss://<kitesurf-host>/devtools/browser",
+]
+enabled = true
+
+[mcp_servers.qmd]
+command = "$HOME/.bun/bin/qmd"
+args = ["mcp"]
+enabled = true
+
+[mcp_servers.openboard]
+command = "$HOME/.local/bin/openboard"
+args = ["mcp"]
+enabled = true
+
+[mcp_servers.atuin]
+command = "$HOME/.local/share/mise/shims/atuin"
+args = ["mcp"]
+enabled = true
+
+[skills]
+paths = [
+    "$HOME/.pi/agent/skills",
+    "$HOME/.pi/agent/git/github.com/DietrichGebert/ponytail/skills",
+]
+ignore = [
+    "$HOME/.agents/skills/knap",
+    "$HOME/.agents/skills/obsidian-headless",
+    "$HOME/.agents/skills/stripe-projects",
+    "$HOME/.agents/skills/upgrade-stripe",
+    "$HOME/.claude",
+    "$HOME/.cursor",
+    "$HOME/.pi/agent/skills/cloudflare-devops",
+    "$HOME/.pi/agent/skills/correct",
+    "$HOME/.pi/agent/skills/shannon",
+    "$HOME/.pi/agent/skills/typesafe-ai",
+]

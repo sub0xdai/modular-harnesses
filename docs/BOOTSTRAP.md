@@ -1,14 +1,14 @@
 # New Machine Bootstrap Runbook
 
-This runbook sets up the unified `pi.dev`, Antigravity (`agy`), and `~/.agents/` skill architecture on a fresh machine.
+This runbook sets up the unified `pi.dev`, Antigravity (`agy`), Grok Build (`grok`), and `~/.agents/` skill architecture on a fresh machine.
 
 ## Prerequisites
 
 - `git`
 - `jq`
 - `node` / `npm` (for `pi` and `npx skills`)
-- `go` (to compile the Antigravity `state-guard` and `walk-test` binaries)
-- `pi` CLI and `agy` CLI installed in `PATH`
+- `go` (to compile the shared `state-guard` and `walk-test` binaries)
+- `pi` CLI and `agy` CLI installed in `PATH` (`grok` CLI optional for the peer Orchestrator)
 
 ## 1. Clone the Canonical Config and This Repo
 
@@ -19,10 +19,11 @@ git clone <your-pi-repo-url> "$HOME/.pi"
 git clone <your-modular-harnesses-repo-url> "$HOME/modular-harnesses"
 ```
 
-Enable the repo-local pre-commit hook inside `~/.pi` so PII and secret scans run automatically:
+Enable the repo-local pre-commit hooks inside `~/.pi` and `modular-harnesses` so PII, privacy, and `walk-test --strict` drift checks run automatically:
 
 ```bash
 git -C "$HOME/.pi" config core.hooksPath .githooks
+git -C "$HOME/modular-harnesses" config core.hooksPath .githooks
 ```
 
 ## 2. Install `pi` Packages
@@ -79,14 +80,15 @@ Run `bootstrap.sh` from `modular-harnesses`:
 "$HOME/modular-harnesses/scripts/bootstrap.sh"
 ```
 
-This script is idempotent and performs four actions:
+This script is idempotent and performs five actions:
 
 1. Verifies `jq`, `~/.pi/agent/skills`, and `~/.pi/agent/skill-profiles.json` exist.
 2. Installs `modular-harnesses/plugins/n0x-harness/` to `~/.gemini/config/plugins/n0x-harness/` if missing, rendering `mcp_config.json.template` to `mcp_config.json` with `$HOME` resolved.
 3. Compiles `./bin/state-guard` and `./bin/walk-test` if `go` is installed and either binary is missing.
-4. Runs `sync-agy-skills.sh` to update both `~/.gemini/config/skills.json` (absolute `$HOME`-resolved `include_only` entries plus top-level `exclude`) and `~/.pi/agent/settings.json` (top-level `skills` filters plus the `ponytail` package filter), then executes `walk-test`.
+4. If `~/.grok` exists, installs `templates/grok/00-orchestrator.md` to `~/.grok/rules/00-orchestrator.md` and renders `templates/grok/state-guard.json` (resolving `$HOME`) to `~/.grok/hooks/state-guard.json` when missing.
+5. Runs `sync-agy-skills.sh` to update `~/.gemini/config/skills.json` and `~/.pi/agent/settings.json`, chains `sync-grok-skills.sh` to update `~/.grok/config.toml` `[skills]` when present, and executes `walk-test`.
 
-## 6. Build and Test the Antigravity `n0x-harness` Plugin
+## 6. Build and Test the `n0x-harness` Plugin
 
 If you need to install or rebuild the plugin manually from `modular-harnesses/plugins/n0x-harness/`, copy it into `~/.gemini/config/plugins/n0x-harness/`, resolve `$HOME` in `mcp_config.json.template` into `mcp_config.json`, compile both Go binaries, and run the Go test suite with the race detector:
 
@@ -99,7 +101,26 @@ If you need to install or rebuild the plugin manually from `modular-harnesses/pl
 )
 ```
 
-## 7. Verify Everything
+## 7. Onboard Grok Build (`grok`)
+
+To enable Grok Build (`grok-4.7`) as a peer Orchestrator sharing the same rules, skills, and `state-guard` binary:
+
+1. Install the unified CLI and authenticate:
+
+```bash
+curl -fsSL https://x.ai/cli/unified/install.sh | bash
+grok login
+```
+
+2. Seed `~/.grok/config.toml` from `templates/grok/config.toml.template` if you do not have one yet, replacing `$HOME` with your home directory and `<kitesurf-host>` with your browser devtools host.
+3. Re-run `"$HOME/modular-harnesses/scripts/bootstrap.sh"` so it installs `~/.grok/rules/00-orchestrator.md`, renders `~/.grok/hooks/state-guard.json`, and runs `sync-grok-skills.sh` to populate `[skills]` in `~/.grok/config.toml`.
+4. Verify the loaded rules, hooks, MCP servers, and skills:
+
+```bash
+grok inspect
+```
+
+## 8. Verify Everything
 
 Run the verification suite to confirm all gates, guards, plugin tests, and configs are clean:
 
@@ -122,6 +143,6 @@ Expected results:
 - `grep -cE '~/|\$HOME'` returns `0` on `skills.json`.
 - `state-guard.check.mjs` and `compact-tui.check.mjs` pass all assertions.
 - `__check.test.sh` passes all tests.
-- `go test -count=1 -race ./...` passes both `cmd/state-guard` and `cmd/walk-test`.
-- `walk-test --strict` prints `walk-test: clean (0 drift findings)` and exits `0`.
+- `go test -count=1 -race ./...` passes both `cmd/state-guard` (including `--harness grok`) and `cmd/walk-test`.
+- `walk-test --strict` prints `walk-test: clean (0 drift findings)` (including `~/.grok` rules, hooks, and config when `~/.grok` exists) and exits `0`.
 - `git status` in `~/.pi` is clean with zero stray third-party symlinks.

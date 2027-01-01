@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+
+WALK_TEST="$HOME/.gemini/config/plugins/n0x-harness/bin/walk-test"
+
+home_pat='/home/''m0xu'
+ip_pat='100\.''65\.'
+host_pat='kitesurf\.''cloudflare\.app'
+vault_pat='sub0x_''vault'
+privacy_pat="$home_pat|$ip_pat|$host_pat|$vault_pat"
+
+privacy_failed=0
+run_go_tests=0
+
+while IFS= read -r f; do
+	if [[ "$f" == plugins/n0x-harness/* ]]; then
+		run_go_tests=1
+	fi
+	if [[ "$f" == '.githooks/pre-commit' ]]; then
+		continue
+	fi
+	if git show ":$f" | grep -qE "$privacy_pat"; then
+		echo "pre-commit: privacy leak matched in staged file: $f" >&2
+		privacy_failed=1
+	fi
+done < <(git diff --cached --name-only --diff-filter=ACM)
+
+if ((privacy_failed != 0)); then
+	exit 1
+fi
+
+if [[ -x "$WALK_TEST" ]]; then
+	if ! "$WALK_TEST" --strict; then
+		exit 1
+	fi
+fi
+
+if ((run_go_tests == 1)) && command -v go >/dev/null 2>&1; then
+	if ! (
+		cd 'plugins/n0x-harness' || exit 1
+		go test -count=1 -race ./...
+	); then
+		exit 1
+	fi
+fi

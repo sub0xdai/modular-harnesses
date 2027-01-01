@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,6 +12,31 @@ import (
 	"sort"
 	"strings"
 )
+
+type binaryPair struct {
+	name   string
+	cmdRel string
+}
+
+type agySkillEntry struct {
+	Path        string   `json:"path"`
+	IncludeOnly []string `json:"include_only"`
+}
+
+type agySkillsConfig struct {
+	Exclude []string        `json:"exclude"`
+	Entries []agySkillEntry `json:"entries"`
+}
+
+type piSettingsConfig struct {
+	Skills []string `json:"skills"`
+}
+
+type mirrorPair struct {
+	label  string
+	live   string
+	mirror string
+}
 
 type SkillEntry struct {
 	Source string `json:"source"`
@@ -491,6 +517,356 @@ func checkSkillProfiles(piDir string) []string {
 	return issues
 }
 
+func checkGrokHarness(home string) []string {
+	if home == "" {
+		return []string{errBadPath.Error()}
+	}
+	if !filepath.IsAbs(home) {
+		return []string{errBadPath.Error()}
+	}
+	grokDir := filepath.Join(home, ".grok")
+	info, err := os.Stat(grokDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return []string{}
+	}
+	if err != nil {
+		return []string{fmt.Sprintf("grok harness: %v", err)}
+	}
+	if !info.IsDir() {
+		return []string{fmt.Sprintf("grok harness: not a directory: %s", grokDir)}
+	}
+	issues := []string{}
+	rulePath := filepath.Join(grokDir, "rules", "00-orchestrator.md")
+	if st, err := os.Stat(rulePath); err != nil || st.IsDir() {
+		issues = append(issues, "missing grok rule: ~/.grok/rules/00-orchestrator.md")
+	}
+	hookPath := filepath.Join(grokDir, "hooks", "state-guard.json")
+	raw, err := os.ReadFile(hookPath)
+	if err != nil {
+		issues = append(issues, "missing grok hook config: ~/.grok/hooks/state-guard.json")
+	} else if !json.Valid(raw) {
+		issues = append(issues, "invalid JSON in grok hook config: ~/.grok/hooks/state-guard.json")
+	}
+	cfgPath := filepath.Join(grokDir, "config.toml")
+	if st, err := os.Stat(cfgPath); err != nil || st.IsDir() {
+		issues = append(issues, "missing grok config: ~/.grok/config.toml")
+	}
+	return issues
+}
+
+func checkOneBinaryFreshness(pluginDir string, pair binaryPair) []string {
+	cmdDir := filepath.Join(pluginDir, pair.cmdRel)
+	cmdInfo, err := os.Stat(cmdDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return []string{}
+	}
+	if err != nil {
+		return []string{fmt.Sprintf("stat cmd dir %s: %v", pair.cmdRel, err)}
+	}
+	if !cmdInfo.IsDir() {
+		return []string{}
+	}
+	binPath := filepath.Join(pluginDir, "bin", pair.name)
+	binInfo, err := os.Stat(binPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return []string{"missing compiled binary: " + pair.name}
+	}
+	if err != nil {
+		return []string{fmt.Sprintf("stat binary %s: %v", pair.name, err)}
+	}
+	entries, err := os.ReadDir(cmdDir)
+	if err != nil {
+		return []string{fmt.Sprintf("read cmd dir %s: %v", pair.cmdRel, err)}
+	}
+	issues := []string{}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		srcPath := filepath.Join(cmdDir, name)
+		srcInfo, err := os.Stat(srcPath)
+		if err != nil {
+			issues = append(issues, fmt.Sprintf("stat source %s: %v", srcPath, err))
+			continue
+		}
+		if srcInfo.IsDir() {
+			continue
+		}
+		if srcInfo.ModTime().After(binInfo.ModTime()) {
+			relSrc := filepath.Join(pair.cmdRel, name)
+			issues = append(issues, "stale binary "+pair.name+": rebuild from "+relSrc)
+		}
+	}
+	return issues
+}
+
+func checkBinaryFreshness(home string) []string {
+	if home == "" {
+		return []string{errBadPath.Error()}
+	}
+	if !filepath.IsAbs(home) {
+		return []string{errBadPath.Error()}
+	}
+	pluginDir := filepath.Join(home, ".gemini", "config", "plugins", "n0x-harness")
+	info, err := os.Stat(pluginDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return []string{}
+	}
+	if err != nil {
+		return []string{fmt.Sprintf("binary freshness: %v", err)}
+	}
+	if !info.IsDir() {
+		return []string{fmt.Sprintf("binary freshness: not a directory: %s", pluginDir)}
+	}
+	pairs := []binaryPair{
+		{name: "state-guard", cmdRel: filepath.Join("cmd", "state-guard")},
+		{name: "walk-test", cmdRel: filepath.Join("cmd", "walk-test")},
+	}
+	issues := []string{}
+	for _, pair := range pairs {
+		issues = append(issues, checkOneBinaryFreshness(pluginDir, pair)...)
+	}
+	return issues
+}
+
+func sortedSkillNames(skills map[string]SkillEntry) []string {
+	names := make([]string, 0, len(skills))
+	for k := range skills {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func checkAgySkillsConfig(home string, prof SkillProfiles, names []string) []string {
+	cfgPath := filepath.Join(home, ".gemini", "config", "skills.json")
+	raw, err := os.ReadFile(cfgPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return []string{}
+	}
+	if err != nil {
+		return []string{fmt.Sprintf("agy skills.json: %v", err)}
+	}
+	var cfg agySkillsConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return []string{fmt.Sprintf("invalid ~/.gemini/config/skills.json: %v", err)}
+	}
+	excluded := make(map[string]bool, len(cfg.Exclude))
+	for _, name := range cfg.Exclude {
+		excluded[name] = true
+	}
+	byPath := make(map[string]map[string]bool, len(cfg.Entries))
+	for _, entry := range cfg.Entries {
+		clean := filepath.Clean(entry.Path)
+		set, ok := byPath[clean]
+		if !ok {
+			set = make(map[string]bool, len(entry.IncludeOnly))
+			byPath[clean] = set
+		}
+		for _, name := range entry.IncludeOnly {
+			set[name] = true
+		}
+	}
+	issues := []string{}
+	for _, name := range names {
+		entry := prof.Skills[name]
+		if entry.Role == "worker" {
+			if !excluded[name] {
+				msg := fmt.Sprintf("skills.json drift: worker skill %s missing from exclude", name)
+				issues = append(issues, msg)
+			}
+			continue
+		}
+		if entry.Role != "orchestrator" && entry.Role != "both" {
+			continue
+		}
+		srcDir, ok := prof.Sources[entry.Source]
+		if !ok {
+			continue
+		}
+		incSet := byPath[filepath.Clean(srcDir)]
+		if !incSet[name] {
+			msg := fmt.Sprintf("skills.json drift: missing %s skill %s", entry.Role, name)
+			issues = append(issues, msg)
+		}
+	}
+	return issues
+}
+
+func checkPiSettingsSkills(home string, prof SkillProfiles, names []string) []string {
+	cfgPath := filepath.Join(home, ".pi", "agent", "settings.json")
+	raw, err := os.ReadFile(cfgPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return []string{}
+	}
+	if err != nil {
+		return []string{fmt.Sprintf("pi settings.json: %v", err)}
+	}
+	var cfg piSettingsConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return []string{fmt.Sprintf("invalid ~/.pi/agent/settings.json: %v", err)}
+	}
+	skillSet := make(map[string]bool, len(cfg.Skills))
+	for _, s := range cfg.Skills {
+		skillSet[s] = true
+	}
+	issues := []string{}
+	if !skillSet["!~/.agents/skills/**"] {
+		issues = append(issues, "settings.json drift: missing !~/.agents/skills/**")
+	}
+	for _, name := range names {
+		entry := prof.Skills[name]
+		if entry.Source == "agents" && (entry.Role == "worker" || entry.Role == "both") {
+			want := "+~/.agents/skills/" + name + "/SKILL.md"
+			if !skillSet[want] {
+				issues = append(issues, fmt.Sprintf("settings.json drift: missing %s", want))
+			}
+		}
+		if entry.Source == "pi" && entry.Role == "orchestrator" {
+			want := "-skills/" + name + "/SKILL.md"
+			if !skillSet[want] {
+				issues = append(issues, fmt.Sprintf("settings.json drift: missing %s", want))
+			}
+		}
+	}
+	return issues
+}
+
+func checkGrokConfigSkills(home string, prof SkillProfiles, names []string) []string {
+	cfgPath := filepath.Join(home, ".grok", "config.toml")
+	raw, err := os.ReadFile(cfgPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return []string{}
+	}
+	if err != nil {
+		return []string{fmt.Sprintf("grok config.toml: %v", err)}
+	}
+	text := string(raw)
+	issues := []string{}
+	for _, name := range names {
+		entry := prof.Skills[name]
+		if entry.Role != "worker" {
+			continue
+		}
+		srcDir, ok := prof.Sources[entry.Source]
+		if !ok {
+			continue
+		}
+		target := filepath.Join(srcDir, name)
+		if !strings.Contains(text, target) {
+			msg := fmt.Sprintf("grok config.toml drift: worker skill %s missing", name)
+			issues = append(issues, msg)
+		}
+	}
+	return issues
+}
+
+func checkGeneratedSkills(home string) []string {
+	if home == "" {
+		return []string{errBadPath.Error()}
+	}
+	if !filepath.IsAbs(home) {
+		return []string{errBadPath.Error()}
+	}
+	profPath := filepath.Join(home, ".pi", "agent", "skill-profiles.json")
+	raw, err := os.ReadFile(profPath)
+	if err != nil {
+		return []string{}
+	}
+	var prof SkillProfiles
+	if err := json.Unmarshal(raw, &prof); err != nil {
+		return []string{}
+	}
+	names := sortedSkillNames(prof.Skills)
+	issues := []string{}
+	issues = append(issues, checkAgySkillsConfig(home, prof, names)...)
+	issues = append(issues, checkPiSettingsSkills(home, prof, names)...)
+	issues = append(issues, checkGrokConfigSkills(home, prof, names)...)
+	return issues
+}
+
+func checkMirrorPair(pair mirrorPair) []string {
+	liveRaw, err := os.ReadFile(pair.live)
+	if errors.Is(err, os.ErrNotExist) {
+		return []string{}
+	}
+	if err != nil {
+		return []string{fmt.Sprintf("mirror parity read %s: %v", pair.label, err)}
+	}
+	mirrorRaw, err := os.ReadFile(pair.mirror)
+	if errors.Is(err, os.ErrNotExist) {
+		return []string{}
+	}
+	if err != nil {
+		return []string{fmt.Sprintf("mirror parity read %s: %v", pair.label, err)}
+	}
+	if !bytes.Equal(liveRaw, mirrorRaw) {
+		msg := fmt.Sprintf("mirror drift: %s differs from modular-harnesses", pair.label)
+		return []string{msg}
+	}
+	return []string{}
+}
+
+func checkMirrorParity(home string) []string {
+	if home == "" {
+		return []string{errBadPath.Error()}
+	}
+	if !filepath.IsAbs(home) {
+		return []string{errBadPath.Error()}
+	}
+	mhDir := filepath.Join(home, "modular-harnesses")
+	info, err := os.Stat(mhDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return []string{}
+	}
+	if err != nil {
+		return []string{fmt.Sprintf("mirror parity: %v", err)}
+	}
+	if !info.IsDir() {
+		return []string{fmt.Sprintf("mirror parity: not a directory: %s", mhDir)}
+	}
+	piDir := filepath.Join(home, ".pi", "agent")
+	pairs := []mirrorPair{
+		{
+			label:  "state-guard.json",
+			live:   filepath.Join(piDir, "primitives", "state-guard.json"),
+			mirror: filepath.Join(mhDir, "templates", "state-guard.json"),
+		},
+		{
+			label:  "sync-agy-skills.sh",
+			live:   filepath.Join(piDir, "scripts", "sync-agy-skills.sh"),
+			mirror: filepath.Join(mhDir, "scripts", "sync-agy-skills.sh"),
+		},
+		{
+			label:  "sync-grok-skills.sh",
+			live:   filepath.Join(piDir, "scripts", "sync-grok-skills.sh"),
+			mirror: filepath.Join(mhDir, "scripts", "sync-grok-skills.sh"),
+		},
+	}
+	pluginDir := filepath.Join(home, ".gemini", "config", "plugins", "n0x-harness")
+	if pInfo, err := os.Stat(pluginDir); err == nil && pInfo.IsDir() {
+		mhPlug := filepath.Join(mhDir, "plugins", "n0x-harness")
+		pairs = append(pairs,
+			mirrorPair{
+				label:  "n0x-harness/cmd/state-guard/main.go",
+				live:   filepath.Join(pluginDir, "cmd", "state-guard", "main.go"),
+				mirror: filepath.Join(mhPlug, "cmd", "state-guard", "main.go"),
+			},
+			mirrorPair{
+				label:  "n0x-harness/cmd/walk-test/main.go",
+				live:   filepath.Join(pluginDir, "cmd", "walk-test", "main.go"),
+				mirror: filepath.Join(mhPlug, "cmd", "walk-test", "main.go"),
+			},
+		)
+	}
+	issues := []string{}
+	for _, pair := range pairs {
+		issues = append(issues, checkMirrorPair(pair)...)
+	}
+	return issues
+}
+
 func main() {
 	strict := flag.Bool("strict", false, "exit non-zero when drift is detected")
 	flag.Parse()
@@ -504,6 +880,10 @@ func main() {
 	issues := []string{}
 	issues = append(issues, checkProjectsRouter(home)...)
 	issues = append(issues, checkPiAuthoredTree(home)...)
+	issues = append(issues, checkGrokHarness(home)...)
+	issues = append(issues, checkBinaryFreshness(home)...)
+	issues = append(issues, checkGeneratedSkills(home)...)
+	issues = append(issues, checkMirrorParity(home)...)
 
 	if len(issues) == 0 {
 		fmt.Println("walk-test: clean (0 drift findings)")

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func mustWriteFile(t *testing.T, path, content string) {
@@ -205,5 +206,216 @@ func TestCheckSkillProfilesBidirectional(t *testing.T) {
 	}
 	if !hasIssueContaining(issues, "unlisted skill in skill-profiles.json (two): unlisted-disk") {
 		t.Errorf("expected unlisted-disk issue, got %v", issues)
+	}
+}
+
+func TestCheckGrokHarness(t *testing.T) {
+	home := t.TempDir()
+	if issues := checkGrokHarness(home); len(issues) != 0 {
+		t.Fatalf("expected 0 issues when ~/.grok does not exist, got %v", issues)
+	}
+
+	grokDir := filepath.Join(home, ".grok")
+	if err := os.MkdirAll(grokDir, 0o755); err != nil {
+		t.Fatalf("mkdir .grok: %v", err)
+	}
+	missing := checkGrokHarness(home)
+	if len(missing) != 3 {
+		t.Fatalf("expected 3 missing-file issues, got %v", missing)
+	}
+	if !hasIssueContaining(missing, "00-orchestrator.md") {
+		t.Errorf("expected missing 00-orchestrator.md issue, got %v", missing)
+	}
+	if !hasIssueContaining(missing, "state-guard.json") {
+		t.Errorf("expected missing state-guard.json issue, got %v", missing)
+	}
+	if !hasIssueContaining(missing, "config.toml") {
+		t.Errorf("expected missing config.toml issue, got %v", missing)
+	}
+
+	mustWriteFile(t, filepath.Join(grokDir, "rules", "00-orchestrator.md"), "# rules\n")
+	mustWriteFile(t, filepath.Join(grokDir, "hooks", "state-guard.json"), "{invalid")
+	mustWriteFile(t, filepath.Join(grokDir, "config.toml"), "model = \"grok\"\n")
+	badJSON := checkGrokHarness(home)
+	if len(badJSON) != 1 || !hasIssueContaining(badJSON, "invalid JSON") {
+		t.Fatalf("expected 1 invalid JSON issue, got %v", badJSON)
+	}
+
+	mustWriteFile(t, filepath.Join(grokDir, "hooks", "state-guard.json"), `{"hooks":{}}`)
+	if clean := checkGrokHarness(home); len(clean) != 0 {
+		t.Fatalf("expected 0 issues for valid grok harness, got %v", clean)
+	}
+}
+
+func mustChtimes(t *testing.T, path string, when time.Time) {
+	t.Helper()
+	if err := os.Chtimes(path, when, when); err != nil {
+		t.Fatalf("chtimes %s: %v", path, err)
+	}
+}
+
+func TestCheckBinaryFreshness(t *testing.T) {
+	home := t.TempDir()
+	if issues := checkBinaryFreshness(home); len(issues) != 0 {
+		t.Fatalf("expected 0 issues when plugin dir absent, got %v", issues)
+	}
+
+	pluginDir := filepath.Join(home, ".gemini", "config", "plugins", "n0x-harness")
+	wtSrc := filepath.Join(pluginDir, "cmd", "walk-test", "main.go")
+	wtTest := filepath.Join(pluginDir, "cmd", "walk-test", "main_test.go")
+	wtBin := filepath.Join(pluginDir, "bin", "walk-test")
+	mustWriteFile(t, wtSrc, "package main\n")
+	mustWriteFile(t, wtTest, "package main\n")
+
+	missing := checkBinaryFreshness(home)
+	if !hasIssueContaining(missing, "missing compiled binary: walk-test") {
+		t.Fatalf("expected missing binary issue, got %v", missing)
+	}
+
+	now := time.Now().Truncate(time.Second)
+	mustWriteFile(t, wtBin, "bin")
+	mustChtimes(t, wtSrc, now.Add(-10*time.Second))
+	mustChtimes(t, wtBin, now)
+	mustChtimes(t, wtTest, now.Add(10*time.Second))
+
+	if clean := checkBinaryFreshness(home); len(clean) != 0 {
+		t.Fatalf("expected fresh binary ignoring *_test.go, got %v", clean)
+	}
+
+	mustChtimes(t, wtSrc, now.Add(20*time.Second))
+	stale := checkBinaryFreshness(home)
+	want := "stale binary walk-test: rebuild from cmd/walk-test/main.go"
+	if !hasIssueContaining(stale, want) {
+		t.Fatalf("expected %q, got %v", want, stale)
+	}
+}
+
+func writeSyncedSkillsFixture(t *testing.T, home string) (string, string) {
+	t.Helper()
+	piSkills := filepath.Join(home, ".pi", "agent", "skills")
+	agentsSkills := filepath.Join(home, ".agents", "skills")
+	prof := SkillProfiles{
+		Sources: map[string]string{"pi": piSkills, "agents": agentsSkills},
+		Skills: map[string]SkillEntry{
+			"orch-pi":     {Source: "pi", Role: "orchestrator"},
+			"both-agents": {Source: "agents", Role: "both"},
+			"work-agents": {Source: "agents", Role: "worker"},
+			"work-pi":     {Source: "pi", Role: "worker"},
+		},
+	}
+	profRaw, err := json.Marshal(prof)
+	if err != nil {
+		t.Fatalf("marshal profiles: %v", err)
+	}
+	mustWriteFile(t, filepath.Join(home, ".pi", "agent", "skill-profiles.json"), string(profRaw))
+
+	agyCfg := agySkillsConfig{
+		Exclude: []string{"work-agents", "work-pi"},
+		Entries: []agySkillEntry{
+			{Path: piSkills, IncludeOnly: []string{"orch-pi"}},
+			{Path: agentsSkills, IncludeOnly: []string{"both-agents"}},
+		},
+	}
+	agyRaw, err := json.Marshal(agyCfg)
+	if err != nil {
+		t.Fatalf("marshal agy skills: %v", err)
+	}
+	mustWriteFile(t, filepath.Join(home, ".gemini", "config", "skills.json"), string(agyRaw))
+
+	piSet := piSettingsConfig{
+		Skills: []string{
+			"!~/.agents/skills/**",
+			"+~/.agents/skills/both-agents/SKILL.md",
+			"+~/.agents/skills/work-agents/SKILL.md",
+			"-skills/orch-pi/SKILL.md",
+		},
+	}
+	piRaw, err := json.Marshal(piSet)
+	if err != nil {
+		t.Fatalf("marshal pi settings: %v", err)
+	}
+	mustWriteFile(t, filepath.Join(home, ".pi", "agent", "settings.json"), string(piRaw))
+
+	grokCfg := strings.Join([]string{
+		"[skills]",
+		"ignore = [",
+		`    "` + filepath.Join(agentsSkills, "work-agents") + `",`,
+		`    "` + filepath.Join(piSkills, "work-pi") + `",`,
+		"]",
+	}, "\n")
+	mustWriteFile(t, filepath.Join(home, ".grok", "config.toml"), grokCfg)
+	return piSkills, agentsSkills
+}
+
+func TestCheckGeneratedSkills(t *testing.T) {
+	home := t.TempDir()
+	piSkills, agentsSkills := writeSyncedSkillsFixture(t, home)
+	if clean := checkGeneratedSkills(home); len(clean) != 0 {
+		t.Fatalf("expected 0 issues for synced configs, got %v", clean)
+	}
+
+	driftedAgy := agySkillsConfig{
+		Exclude: []string{"work-agents"},
+		Entries: []agySkillEntry{
+			{Path: piSkills, IncludeOnly: []string{}},
+			{Path: agentsSkills, IncludeOnly: []string{"both-agents"}},
+		},
+	}
+	raw, err := json.Marshal(driftedAgy)
+	if err != nil {
+		t.Fatalf("marshal drifted agy: %v", err)
+	}
+	mustWriteFile(t, filepath.Join(home, ".gemini", "config", "skills.json"), string(raw))
+
+	driftedPi := piSettingsConfig{
+		Skills: []string{
+			"!~/.agents/skills/**",
+			"+~/.agents/skills/work-agents/SKILL.md",
+			"-skills/orch-pi/SKILL.md",
+		},
+	}
+	piRaw, err := json.Marshal(driftedPi)
+	if err != nil {
+		t.Fatalf("marshal drifted pi: %v", err)
+	}
+	mustWriteFile(t, filepath.Join(home, ".pi", "agent", "settings.json"), string(piRaw))
+
+	mustWriteFile(t, filepath.Join(home, ".grok", "config.toml"), "[skills]\nignore = []\n")
+
+	issues := checkGeneratedSkills(home)
+	if !hasIssueContaining(issues, "skills.json drift: missing orchestrator skill orch-pi") {
+		t.Errorf("expected missing orch-pi in skills.json, got %v", issues)
+	}
+	if !hasIssueContaining(issues, "skills.json drift: worker skill work-pi missing") {
+		t.Errorf("expected missing work-pi exclude in skills.json, got %v", issues)
+	}
+	if !hasIssueContaining(issues, "settings.json drift: missing +~/.agents/skills/both-agents") {
+		t.Errorf("expected missing both-agents in settings.json, got %v", issues)
+	}
+	if !hasIssueContaining(issues, "grok config.toml drift: worker skill work-agents missing") {
+		t.Errorf("expected missing work-agents in grok config.toml, got %v", issues)
+	}
+}
+
+func TestCheckMirrorParity(t *testing.T) {
+	home := t.TempDir()
+	if issues := checkMirrorParity(home); len(issues) != 0 {
+		t.Fatalf("expected 0 issues when modular-harnesses absent, got %v", issues)
+	}
+
+	live := filepath.Join(home, ".pi", "agent", "primitives", "state-guard.json")
+	mirror := filepath.Join(home, "modular-harnesses", "templates", "state-guard.json")
+	mustWriteFile(t, live, `{"version":1}`+"\n")
+	mustWriteFile(t, mirror, `{"version":1}`+"\n")
+
+	if clean := checkMirrorParity(home); len(clean) != 0 {
+		t.Fatalf("expected 0 issues when files identical, got %v", clean)
+	}
+
+	mustWriteFile(t, mirror, `{"version":2}`+"\n")
+	issues := checkMirrorParity(home)
+	want := "mirror drift: state-guard.json differs from modular-harnesses"
+	if !hasIssueContaining(issues, want) {
+		t.Fatalf("expected %q, got %v", want, issues)
 	}
 }

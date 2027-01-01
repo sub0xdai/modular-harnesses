@@ -1,0 +1,54 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.gemini/config/plugins/n0x-harness/bin/state-guard",
+            "args": ["--harness", "grok"],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.gemini/config/plugins/n0x-harness/bin/state-guard",
+            "args": ["--harness", "grok"],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Read|Edit|Write|Bash|.*kitesurf.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.gemini/config/plugins/n0x-harness/bin/state-guard",
+            "args": ["--harness", "grok"],
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.gemini/config/plugins/n0x-harness/bin/state-guard",
+            "args": ["--harness", "grok"],
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

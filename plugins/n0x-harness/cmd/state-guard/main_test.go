@@ -261,3 +261,189 @@ func TestStopContinuationActive(t *testing.T) {
 		t.Fatalf("expected JSON {} on continuation, got %s", string(encoded))
 	}
 }
+
+func TestGrokPreToolUseBlindEditAndShellBlock(t *testing.T) {
+	useTempStateDir(t)
+	rules := testRules(t)
+	workDir := t.TempDir()
+	sessionID := "sess-grok-pre"
+	target := filepath.Join(workDir, "app.go")
+	if err := os.WriteFile(target, []byte("package demo\n"), 0o600); err != nil {
+		t.Fatalf("write app.go: %v", err)
+	}
+
+	denyRes, ok := dispatchGrokEvent(rules, GrokHookInput{
+		SessionID:     sessionID,
+		HookEventName: "pre_tool_use",
+		WorkspaceRoot: workDir,
+		ToolName:      "search_replace",
+		ToolInput:     map[string]any{"file_path": target},
+	}).(PreToolOutput)
+	if !ok || denyRes.Decision != "deny" {
+		t.Fatalf("expected deny on unread search_replace, got %+v", denyRes)
+	}
+
+	dispatchGrokEvent(rules, GrokHookInput{
+		SessionID:      sessionID,
+		HookEventSnake: "PostToolUse",
+		Cwd:            workDir,
+		ToolName:       "read_file",
+		ResolvedPath:   target,
+	})
+
+	allowRes, ok := dispatchGrokEvent(rules, GrokHookInput{
+		SessionID:     sessionID,
+		HookEventName: "pre_tool_use",
+		Cwd:           workDir,
+		ToolName:      "search_replace",
+		ToolInput:     map[string]any{"target_file": target},
+	}).(PreToolOutput)
+	if !ok || allowRes.Decision != "allow" {
+		t.Fatalf("expected allow after read_file, got %+v", allowRes)
+	}
+
+	shellRes, ok := dispatchGrokEvent(rules, GrokHookInput{
+		SessionID:     sessionID,
+		HookEventName: "pre_tool_use",
+		Cwd:           "/workspace/proj",
+		ToolName:      "run_terminal_command",
+		ToolInput:     map[string]any{"command": "echo 'package demo' > app.go"},
+	}).(PreToolOutput)
+	if !ok || shellRes.Decision != "deny" {
+		t.Fatalf("expected deny on shell redirect to gated file, got %+v", shellRes)
+	}
+}
+
+func TestGrokPostToolUseViolationAndKitesurfProof(t *testing.T) {
+	useTempStateDir(t)
+	rules := testRules(t)
+	workDir := t.TempDir()
+	sessionID := "sess-grok-post"
+	convID := "grok-" + sessionID
+
+	badPath := filepath.Join(workDir, "bad.go")
+	badBody := "package demo\n" + strings.Repeat("/", 2) + " forbidden comment\n"
+	if err := os.WriteFile(badPath, []byte(badBody), 0o600); err != nil {
+		t.Fatalf("write bad.go: %v", err)
+	}
+	badRes, ok := dispatchGrokEvent(rules, GrokHookInput{
+		SessionID:     sessionID,
+		HookEventName: "post_tool_use",
+		Cwd:           workDir,
+		ToolName:      "write",
+		ResolvedPath:  badPath,
+	}).(GrokPostOutput)
+	if !ok || badRes.Decision != "block" {
+		t.Fatalf("expected GrokPostOutput block on violation, got %+v", badRes)
+	}
+	if !strings.Contains(badRes.Reason, "TB-17") {
+		t.Errorf("expected TB-17 in block reason, got %q", badRes.Reason)
+	}
+
+	cleanPath := filepath.Join(workDir, "clean.go")
+	if err := os.WriteFile(cleanPath, []byte("package demo\n"), 0o600); err != nil {
+		t.Fatalf("write clean.go: %v", err)
+	}
+	cleanNorm, err := normalizePath(workDir, cleanPath)
+	if err != nil {
+		t.Fatalf("normalize clean.go: %v", err)
+	}
+	badNorm, err := normalizePath(workDir, badPath)
+	if err != nil {
+		t.Fatalf("normalize bad.go: %v", err)
+	}
+	dispatchGrokEvent(rules, GrokHookInput{
+		SessionID:     sessionID,
+		HookEventName: "post_tool_use",
+		Cwd:           workDir,
+		ToolName:      "write",
+		ToolInput:     map[string]any{"path": cleanPath},
+	})
+
+	proofRes, ok := dispatchGrokEvent(rules, GrokHookInput{
+		SessionID:     sessionID,
+		HookEventName: "post_tool_use",
+		Cwd:           workDir,
+		ToolName:      "kitesurf__take_screenshot",
+	}).(GrokPostOutput)
+	if !ok || proofRes.Decision != "" {
+		t.Fatalf("expected empty GrokPostOutput on kitesurf proof, got %+v", proofRes)
+	}
+	st := loadState(convID)
+	if !st.Proof {
+		t.Fatalf("expected Proof=true after kitesurf__take_screenshot")
+	}
+	if st.Dirty[cleanNorm] {
+		t.Errorf("expected clean file %s cleared from dirty", cleanNorm)
+	}
+	if !st.Dirty[badNorm] {
+		t.Errorf("expected violating file %s kept in dirty", badNorm)
+	}
+}
+
+func TestGrokStopEndTurnVsShutdownAndActive(t *testing.T) {
+	useTempStateDir(t)
+	rules := testRules(t)
+	workDir := t.TempDir()
+	sessionID := "sess-grok-stop"
+
+	target := filepath.Join(workDir, "svc.go")
+	if err := os.WriteFile(target, []byte("package demo\n"), 0o600); err != nil {
+		t.Fatalf("write svc.go: %v", err)
+	}
+	dispatchGrokEvent(rules, GrokHookInput{
+		SessionID:     sessionID,
+		HookEventName: "post_tool_use",
+		Cwd:           workDir,
+		ToolName:      "write",
+		ResolvedPath:  target,
+	})
+
+	endTurn, ok := dispatchGrokEvent(rules, GrokHookInput{
+		SessionID:     sessionID,
+		HookEventName: "stop",
+		Cwd:           workDir,
+		Reason:        "end_turn",
+	}).(StopOutput)
+	if !ok || endTurn.Decision != "block" {
+		t.Fatalf("expected Decision=block on end_turn, got %+v", endTurn)
+	}
+	if endTurn.Reason == "" {
+		t.Fatalf("expected non-empty Reason on end_turn")
+	}
+
+	shutdown, ok := dispatchGrokEvent(rules, GrokHookInput{
+		SessionID:     sessionID,
+		HookEventName: "stop",
+		Cwd:           workDir,
+		Reason:        "shutdown",
+	}).(StopOutput)
+	if !ok {
+		t.Fatalf("expected StopOutput on shutdown")
+	}
+	shutdownJSON, err := json.Marshal(shutdown)
+	if err != nil {
+		t.Fatalf("marshal shutdown StopOutput: %v", err)
+	}
+	if string(shutdownJSON) != "{}" {
+		t.Fatalf("expected {} on shutdown, got %s", string(shutdownJSON))
+	}
+
+	active, ok := dispatchGrokEvent(rules, GrokHookInput{
+		SessionID:      sessionID,
+		HookEventName:  "stop",
+		Cwd:            workDir,
+		Reason:         "end_turn",
+		StopHookActive: true,
+	}).(StopOutput)
+	if !ok {
+		t.Fatalf("expected StopOutput on stopHookActive")
+	}
+	activeJSON, err := json.Marshal(active)
+	if err != nil {
+		t.Fatalf("marshal active StopOutput: %v", err)
+	}
+	if string(activeJSON) != "{}" {
+		t.Fatalf("expected {} when stopHookActive=true, got %s", string(activeJSON))
+	}
+}

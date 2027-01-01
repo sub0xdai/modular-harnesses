@@ -5,7 +5,7 @@ Skills live across three canonical source pools declared in `~/.pi/agent/skill-p
 - `agents`: `~/.agents/skills` (third-party skills, kept out of `~/.pi`)
 - `ponytail`: `~/.pi/agent/git/github.com/DietrichGebert/ponytail/skills` (package skills)
 
-`sync-agy-skills.sh` reads `skill-profiles.json` and updates both `~/.gemini/config/skills.json` (Antigravity `include_only` + top-level `exclude`) and `~/.pi/agent/settings.json` (`pi` top-level `skills` filters + `ponytail` package filter) in one pass.
+`sync-agy-skills.sh` reads `skill-profiles.json`, updates `~/.gemini/config/skills.json` (Antigravity `include_only` + top-level `exclude`) and `~/.pi/agent/settings.json` (`pi` top-level `skills` filters + `ponytail` package filter), and chains `sync-grok-skills.sh` to update `~/.grok/config.toml` `[skills]` whenever `~/.grok/config.toml` exists.
 
 ## Adding a First-Party Skill
 
@@ -22,7 +22,7 @@ Skills live across three canonical source pools declared in `~/.pi/agent/skill-p
 "$HOME/.pi/agent/scripts/sync-agy-skills.sh"
 ```
 
-4. Verify the skill file, generated `agy` config, and updated `pi` settings:
+4. Verify the skill file, generated `agy` config, updated `pi` settings, and `~/.grok/config.toml` `[skills]` (if Grok Build is installed):
 
 ```bash
 "$HOME/.pi/agent/scripts/__check.sh" "$HOME/.pi/agent/skills/<name>/SKILL.md"
@@ -48,14 +48,14 @@ jq .skills "$HOME/.pi/agent/settings.json"
 "$HOME/.pi/agent/scripts/sync-agy-skills.sh"
 ```
 
-   This updates both `~/.gemini/config/skills.json` and `~/.pi/agent/settings.json` without creating any symlinks in `~/.pi/agent/skills/`.
+   This updates `~/.gemini/config/skills.json`, `~/.pi/agent/settings.json`, and `~/.grok/config.toml` `[skills]` (when present) without creating any symlinks in `~/.pi/agent/skills/`.
 4. Confirm `git -C "$HOME/.pi" status -s` only shows `agent/skill-profiles.json` and `agent/settings.json`.
 
 ## Reassigning a Skill's Role
 
 1. Edit the `"role"` field (`"orchestrator"`, `"worker"`, or `"both"`) for that skill in `~/.pi/agent/skill-profiles.json`.
 2. Re-run `"$HOME/.pi/agent/scripts/sync-agy-skills.sh"`.
-3. Confirm the change in both `~/.gemini/config/skills.json` and `~/.pi/agent/settings.json` with `jq`.
+3. Confirm the change in `~/.gemini/config/skills.json`, `~/.pi/agent/settings.json`, and `~/.grok/config.toml` `[skills]` (when present).
 
 ## Pruning or Removing a Skill
 
@@ -87,7 +87,7 @@ An empty diff means disk and manifest match 100%.
 
 ## Automated Walk-Test Drift Check (`walk-test`)
 
-`sync-agy-skills.sh` automatically invokes `~/.gemini/config/plugins/n0x-harness/bin/walk-test` after syncing `skills.json` and `settings.json`.
+`sync-agy-skills.sh` automatically chains `sync-grok-skills.sh` (when `~/.grok/config.toml` exists) and invokes `~/.gemini/config/plugins/n0x-harness/bin/walk-test` after syncing `skills.json` and `settings.json`.
 `walk-test` audits authored configuration and routing maps while explicitly ignoring known runtime state entries (`sessions/`, `pi-fff/`, `web-search-cache/`, `models-store.json`, `install/`, `npm/`, `git/`, `bin/`, `auth.json`, `pi-web-access/`):
 
 - `~/1-projects/AGENTS.md` (missing listed projects, broken entry docs, and unlisted directories)
@@ -98,6 +98,7 @@ An empty diff means disk and manifest match 100%.
 - `~/.pi/agent/extensions/AGENTS.md` (missing or unindexed local extensions)
 - `~/.pi/agent/primitives/AGENTS.md` (missing, invalid JSON, or unindexed primitives)
 - Bidirectional `~/.pi/agent/skill-profiles.json` (every declared skill has a `SKILL.md` in its source root, and every skill directory with a `SKILL.md` across all declared sources is listed in `skill-profiles.json`)
+- `~/.grok` adapter when `~/.grok` is present (verifies `~/.grok/rules/00-orchestrator.md`, valid JSON in `~/.grok/hooks/state-guard.json`, and `~/.grok/config.toml`)
 
 Pass `--strict` to exit non-zero on any drift finding (for example in CI or pre-push checks):
 
@@ -107,11 +108,11 @@ Pass `--strict` to exit non-zero on any drift finding (for example in CI or pre-
 
 ## Updating Shared Guard Rules (`primitives/state-guard.json`)
 
-Both `pi.dev` (`~/.pi/agent/extensions/state-guard.ts`) and Antigravity (`n0x-harness/bin/state-guard`) load command classification regexes, runtime/gated suffixes, temp prefixes, and `maxShellGated` from `~/.pi/agent/primitives/state-guard.json` at runtime.
+`pi.dev` (`~/.pi/agent/extensions/state-guard.ts`), Antigravity (`n0x-harness/bin/state-guard`), and Grok Build (`n0x-harness/bin/state-guard --harness grok`) all load command classification regexes, runtime/gated suffixes, temp prefixes, and `maxShellGated` from `~/.pi/agent/primitives/state-guard.json` at runtime.
 
 1. Edit `~/.pi/agent/primitives/state-guard.json` (keep patterns RE2-compatible so both Go and JavaScript compile them identically).
 2. Mirror the update to `templates/state-guard.json` in `modular-harnesses`.
-3. Verify both harnesses without recompiling:
+3. Verify all harnesses without recompiling:
 
 ```bash
 jq empty "$HOME/.pi/agent/primitives/state-guard.json"

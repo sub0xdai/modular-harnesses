@@ -5,12 +5,13 @@ PI_SKILLS_DIR="${HOME_DIR}/.pi/agent/skills"
 PI_MANIFEST="${HOME_DIR}/.pi/agent/skill-profiles.json"
 PI_SYNC_SCRIPT="${HOME_DIR}/.pi/agent/scripts/sync-agy-skills.sh"
 PLUGIN_DST="${HOME_DIR}/.gemini/config/plugins/n0x-harness"
+GROK_DIR="${HOME_DIR}/.grok"
 
-tmp_mcp=''
+tmp_json=''
 
 cleanup() {
-	if [[ -n "$tmp_mcp" ]]; then
-		rm -f "$tmp_mcp"
+	if [[ -n "$tmp_json" ]]; then
+		rm -f "$tmp_json"
 	fi
 }
 
@@ -51,21 +52,23 @@ resolve_repo_dir() {
 	realpath -m "${script_dir}/.."
 }
 
-render_mcp_config() {
+render_json_template() {
 	local tmpl="$1"
 	local out="$2"
 	local out_dir="${out%/*}"
-	tmp_mcp=$(mktemp -p "$out_dir" --suffix=.json) || \
-		die 'mktemp failed for mcp_config.json'
+	local base="${out##*/}"
+	mkdir -p "$out_dir" || die "mkdir failed for $out_dir"
+	tmp_json=$(mktemp -p "$out_dir" --suffix=.json) || \
+		die "mktemp failed for $base"
 	jq --arg home "$HOME_DIR" '
 		walk(if type == "string" then gsub("\\$HOME"; $home) else . end)
-	' "$tmpl" > "$tmp_mcp" || die 'jq failed for mcp_config.json'
-	if grep -qE '~/|\$HOME' "$tmp_mcp"; then
-		die "unexpanded home path in $tmp_mcp"
+	' "$tmpl" > "$tmp_json" || die "jq failed for $base"
+	if grep -qE '~/|\$HOME' "$tmp_json"; then
+		die "unexpanded home path in $tmp_json"
 	fi
-	mv "$tmp_mcp" "$out" || die 'failed to write mcp_config.json'
-	tmp_mcp=''
-	chmod 0644 "$out" || die 'chmod failed on mcp_config.json'
+	mv "$tmp_json" "$out" || die "failed to write $base"
+	tmp_json=''
+	chmod 0644 "$out" || die "chmod failed on $base"
 }
 
 install_plugin() {
@@ -79,7 +82,7 @@ install_plugin() {
 	mkdir -p "${PLUGIN_DST%/*}" || die 'mkdir failed for plugins dir'
 	cp -R "$plugin_src" "$PLUGIN_DST" || die 'failed to copy plugin'
 	if [[ -f "$tmpl" && ! -f "$cfg" ]]; then
-		render_mcp_config "$tmpl" "$cfg"
+		render_json_template "$tmpl" "$cfg"
 	fi
 	if [[ -f "${PLUGIN_DST}/scripts/notify.sh" ]]; then
 		chmod +x "${PLUGIN_DST}/scripts/notify.sh" || \
@@ -114,6 +117,30 @@ build_plugin_bins() {
 	fi
 }
 
+install_grok_adapter() {
+	local repo_dir="$1"
+	local grok_tmpl="${repo_dir}/templates/grok"
+	local rule_src="${grok_tmpl}/00-orchestrator.md"
+	local hook_src="${grok_tmpl}/state-guard.json"
+	local rule_dst="${GROK_DIR}/rules/00-orchestrator.md"
+	local hook_dst="${GROK_DIR}/hooks/state-guard.json"
+	if [[ ! -d "$GROK_DIR" || ! -d "$grok_tmpl" ]]; then
+		return 0
+	fi
+	if [[ -f "$rule_src" && ! -f "$rule_dst" ]]; then
+		mkdir -p "${rule_dst%/*}" || die 'mkdir failed for grok rules'
+		cp "$rule_src" "$rule_dst" || \
+			die 'failed to copy 00-orchestrator.md'
+		chmod 0644 "$rule_dst" || \
+			die 'chmod failed on 00-orchestrator.md'
+		printf 'bootstrap: installed grok rule to %s\n' "$rule_dst"
+	fi
+	if [[ -f "$hook_src" && ! -f "$hook_dst" ]]; then
+		render_json_template "$hook_src" "$hook_dst"
+		printf 'bootstrap: installed grok hooks to %s\n' "$hook_dst"
+	fi
+}
+
 run_sync() {
 	local repo_dir="$1"
 	local local_sync="${repo_dir}/scripts/sync-agy-skills.sh"
@@ -137,6 +164,7 @@ main() {
 	repo_dir=$(resolve_repo_dir) || die 'failed to resolve repo dir'
 	install_plugin "$repo_dir"
 	build_plugin_bins
+	install_grok_adapter "$repo_dir"
 	run_sync "$repo_dir"
 	printf 'bootstrap: complete\n'
 }
