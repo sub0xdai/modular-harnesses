@@ -57,6 +57,7 @@ var (
 		"APPEND_SYSTEM.md":    true,
 		"auth.json":           true,
 		"bin":                 true,
+		"crashes.json":        true,
 		"extensions":          true,
 		"git":                 true,
 		"harness-map.md":      true,
